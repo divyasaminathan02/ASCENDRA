@@ -36,11 +36,12 @@ export function speakText({
   rate = 1,
   volume = 1,
   muted = false,
+  forceSpeak = false,
   onStart,
   onEnd,
   onError,
 }) {
-  if (muted || typeof window === 'undefined' || !('speechSynthesis' in window) || !text) {
+  if ((!forceSpeak && muted) || typeof window === 'undefined' || !('speechSynthesis' in window) || !text) {
     onEnd?.();
     return;
   }
@@ -79,6 +80,7 @@ export function createSpeechRecognizer({ onTranscript, onInterim, onPause, onErr
 
   let lastResultTs = Date.now();
   let stoppedManually = false;
+  let fatalError = false;
 
   recognition.onresult = (event) => {
     const now = Date.now();
@@ -103,24 +105,37 @@ export function createSpeechRecognizer({ onTranscript, onInterim, onPause, onErr
   };
 
   recognition.onerror = (ev) => {
-    if (ev.error !== 'no-speech' && ev.error !== 'aborted') {
+    if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed' || ev.error === 'audio-capture') {
+      fatalError = true;
       onError?.(
-        ev.error === 'not-allowed'
+        ev.error === 'not-allowed' || ev.error === 'service-not-allowed'
           ? 'Microphone speech permission was denied—you can type or edit your answer below.'
-          : `Speech recognition notice (${ev.error})—typed input remains active.`
+          : 'No active microphone detected for speech dictation—typed input remains active.'
       );
+      return;
+    }
+    if (ev.error !== 'no-speech' && ev.error !== 'aborted') {
+      onError?.(`Speech recognition notice (${ev.error})—typed input remains active.`);
     }
   };
 
   recognition.onend = () => {
-    if (!stoppedManually) {
-      onEnd?.();
+    if (!stoppedManually && !fatalError) {
+      // Browsers stop continuous recognition after pauses; restart seamlessly while user is active
+      try {
+        recognition.start();
+        return;
+      } catch {
+        // Fall through cleanly if browser disallows immediate restart
+      }
     }
+    onEnd?.();
   };
 
   return {
     start() {
       stoppedManually = false;
+      fatalError = false;
       lastResultTs = Date.now();
       recognition.start();
     },

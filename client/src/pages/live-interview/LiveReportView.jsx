@@ -22,7 +22,6 @@ import {
   FileText,
   GitCompareArrows,
   Mic,
-  Plus,
   Trash2,
   Video,
 } from 'lucide-react';
@@ -79,25 +78,9 @@ export function LiveReportView({
             icon={FileText}
             title="No Live Interview Report Selected"
             description="Complete a live practice interview or pick a past session below to review detailed rubric, speech, and optional framing feedback."
-            action={
-              <Button onClick={onStartNew}>
-                <Plus className="mr-1.5 h-4 w-4" />
-                Start New Live Interview
-              </Button>
-            }
+            actionLabel="Start New Live Interview"
+            onAction={onStartNew}
           />
-          {report.recommendedNextSteps?.length > 0 && (
-            <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-4 dark:border-indigo-900/50 dark:bg-indigo-950/20">
-              <h4 className="text-sm font-semibold text-indigo-900 dark:text-indigo-200">
-                Recommended Next Steps
-              </h4>
-              <ul className="mt-2 list-disc space-y-1 pl-5 text-xs text-slate-700 dark:text-slate-300">
-                {report.recommendedNextSteps.map((step, idx) => (
-                  <li key={idx}>{step}</li>
-                ))}
-              </ul>
-            </div>
-          )}
         </CardContent>
       </Card>
     );

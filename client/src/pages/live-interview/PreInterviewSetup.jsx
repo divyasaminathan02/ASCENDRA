@@ -25,6 +25,7 @@ import {
   Select,
 } from '@/components/ui';
 import SpotlightCard from '@/components/reactbits/SpotlightCard';
+import { speakText } from '@/utils/speechUtils';
 
 const INTERVIEW_TYPES = [
   { id: 'hr', label: 'HR Interview', desc: 'Culture fit, motivation, teamwork & strengths' },
@@ -39,6 +40,7 @@ export function PreInterviewSetup({
   voices = [],
   capabilities,
   apiConnected,
+  onRetryHealth,
   config,
   setConfig,
   consent,
@@ -52,6 +54,7 @@ export function PreInterviewSetup({
   onResumeSession,
   isOnline = true,
 }) {
+  const companyList = Array.isArray(companies) ? companies : companies?.items || [];
   const previewVideoRef = useRef(null);
   const streamRef = useRef(null);
   const audioCtxRef = useRef(null);
@@ -105,7 +108,7 @@ export function PreInterviewSetup({
     }
   };
 
-  const runDeviceCheck = async ({ wantVideo = true, wantAudio = true } = {}) => {
+  const runDeviceCheck = async ({ wantVideo = true, wantAudio = true, camIdOverride, micIdOverride } = {}) => {
     setDeviceError('');
     stopPreviewMedia();
     if (!capabilities.hasGetUserMedia) {
@@ -115,13 +118,16 @@ export function PreInterviewSetup({
       return;
     }
 
+    const activeCamId = camIdOverride !== undefined ? camIdOverride : selectedCamId;
+    const activeMicId = micIdOverride !== undefined ? micIdOverride : selectedMicId;
+
     if (wantVideo) setCamStatus('checking');
     if (wantAudio) setMicStatus('checking');
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: wantVideo ? (selectedCamId ? { deviceId: { exact: selectedCamId } } : true) : false,
-        audio: wantAudio ? (selectedMicId ? { deviceId: { exact: selectedMicId } } : true) : false,
+        video: wantVideo ? (activeCamId ? { deviceId: { exact: activeCamId } } : true) : false,
+        audio: wantAudio ? (activeMicId ? { deviceId: { exact: activeMicId } } : true) : false,
       });
       streamRef.current = stream;
 
@@ -183,8 +189,14 @@ export function PreInterviewSetup({
             <Badge variant="primary">Live AI Video Room</Badge>
             <Badge variant={apiConnected && isOnline ? 'success' : 'danger'}>
               <Wifi className="mr-1 h-3 w-3" />
-              {!isOnline ? 'Browser Offline' : apiConnected ? 'API Connected' : 'Connection Check Failed'}
+              {!isOnline ? 'Browser Offline' : apiConnected ? 'API Connected' : 'API Unreachable'}
             </Badge>
+            {!apiConnected && onRetryHealth && (
+              <Button size="sm" variant="secondary" onClick={onRetryHealth}>
+                <RefreshCw className="mr-1 h-3 w-3" />
+                Retry Connection
+              </Button>
+            )}
           </div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-3xl">
             ASCENDRA Live Interview Room
@@ -240,7 +252,7 @@ export function PreInterviewSetup({
                   label="Target Company (Optional)"
                   value={config.companyId}
                   onChange={(e) => {
-                    const selected = companies.find((c) => c._id === e.target.value);
+                    const selected = companyList.find((c) => (c._id || c.id) === e.target.value);
                     setConfig((prev) => ({
                       ...prev,
                       companyId: e.target.value,
@@ -249,11 +261,14 @@ export function PreInterviewSetup({
                   }}
                 >
                   <option value="">General Placement Prep</option>
-                  {companies.map((c) => (
-                    <option key={c._id} value={c._id}>
-                      {c.name}
-                    </option>
-                  ))}
+                  {companyList.map((c) => {
+                    const cid = c._id || c.id;
+                    return (
+                      <option key={cid} value={cid}>
+                        {c.name}
+                      </option>
+                    );
+                  })}
                 </Select>
 
                 <Input
@@ -326,18 +341,38 @@ export function PreInterviewSetup({
               </div>
 
               <div className="grid gap-4 sm:grid-cols-2">
-                <Select
-                  label="Preferred Interviewer Voice"
-                  value={config.preferredVoice}
-                  onChange={(e) => setConfig((prev) => ({ ...prev, preferredVoice: e.target.value }))}
-                >
-                  <option value="">Browser Default Voice</option>
-                  {voices.map((v) => (
-                    <option key={v.voiceURI} value={v.voiceURI}>
-                      {v.name} ({v.lang})
-                    </option>
-                  ))}
-                </Select>
+                <div>
+                  <Select
+                    label="Preferred Interviewer Voice"
+                    value={config.preferredVoice}
+                    onChange={(e) => setConfig((prev) => ({ ...prev, preferredVoice: e.target.value }))}
+                  >
+                    <option value="">Browser Default Voice</option>
+                    {voices.map((v) => (
+                      <option key={v.voiceURI} value={v.voiceURI}>
+                        {v.name} ({v.lang})
+                      </option>
+                    ))}
+                  </Select>
+                  {capabilities.hasSpeechSynthesis && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        speakText({
+                          text: 'Hello! I am your ASCENDRA interviewer. Welcome to your live placement practice session.',
+                          voiceURI: config.preferredVoice,
+                          rate: config.speechRate,
+                          volume: config.volume,
+                          forceSpeak: true,
+                        })
+                      }
+                      className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+                    >
+                      <Volume2 className="h-3.5 w-3.5" />
+                      Preview Selected Voice
+                    </button>
+                  )}
+                </div>
 
                 <div>
                   <label className="mb-1.5 flex items-center justify-between text-xs font-medium text-slate-700 dark:text-slate-300">
@@ -516,7 +551,13 @@ export function PreInterviewSetup({
               <Select
                 label="Camera Device"
                 value={selectedCamId}
-                onChange={(e) => setSelectedCamId(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setSelectedCamId(val);
+                  if (camStatus === 'ready') {
+                    runDeviceCheck({ wantVideo: true, wantAudio: micStatus === 'ready', camIdOverride: val });
+                  }
+                }}
               >
                 <option value="">Default Camera</option>
                 {cameras.map((c, i) => (
@@ -529,7 +570,13 @@ export function PreInterviewSetup({
               <Select
                 label="Microphone Device"
                 value={selectedMicId}
-                onChange={(e) => setSelectedMicId(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setSelectedMicId(val);
+                  if (micStatus === 'ready') {
+                    runDeviceCheck({ wantVideo: camStatus === 'ready', wantAudio: true, micIdOverride: val });
+                  }
+                }}
               >
                 <option value="">Default Microphone</option>
                 {mics.map((m, i) => (

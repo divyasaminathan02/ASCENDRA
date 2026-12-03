@@ -1,12 +1,16 @@
 import { useState } from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import { api } from '@/api/client';
+import { ToastProvider } from '@/components/ui';
+import { LiveInterviewPage } from '@/pages/live-interview/LiveInterviewPage';
 import { PreInterviewSetup } from '@/pages/live-interview/PreInterviewSetup';
 import { LiveReportView } from '@/pages/live-interview/LiveReportView';
 import { PrivacyMethodologyContent } from '@/pages/live-interview/PrivacyMethodologyModal';
 
 describe('ASCENDRA Live Interview UI & Consent Controls', () => {
-  it('enforces explicit vision dependency on camera consent and dispatches interview launch', () => {
+  it('enforces explicit vision dependency on camera consent and dispatches interview launch even with { items } API shape', () => {
     const onStartInterview = vi.fn();
 
     function Wrapper() {
@@ -33,7 +37,7 @@ describe('ASCENDRA Live Interview UI & Consent Controls', () => {
 
       return (
         <PreInterviewSetup
-          companies={[{ _id: 'c1', name: 'Nimbus Cloud Labs' }]}
+          companies={{ items: [{ _id: 'c1', name: 'Nimbus Cloud Labs' }] }}
           voices={[]}
           capabilities={{
             isSecureContext: true,
@@ -71,6 +75,168 @@ describe('ASCENDRA Live Interview UI & Consent Controls', () => {
     fireEvent.click(screen.getByRole('button', { name: /Project Explanation/i }));
     fireEvent.click(screen.getByRole('button', { name: /Enter Live Interview Room/i }));
     expect(onStartInterview).toHaveBeenCalledTimes(1);
+  });
+
+  it('completes full LiveInterviewPage start -> answer -> finish -> report flow with real UI providers', async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const getSpy = vi.spyOn(api, 'get').mockImplementation(async (url) => {
+      if (url === '/health') return { data: { success: true, data: { status: 'ok', database: 'connected' } } };
+      if (url.startsWith('/companies')) {
+        return {
+          data: {
+            success: true,
+            data: { items: [{ _id: 'comp-1', name: 'SAMPLE Nimbus Cloud Labs' }], pagination: {} },
+          },
+        };
+      }
+      if (url.startsWith('/live-interviews?')) return { data: { success: true, data: [] } };
+      if (url === '/live-interviews/sess-1') {
+        return {
+          data: {
+            success: true,
+            data: {
+              _id: 'sess-1',
+              companyName: 'SAMPLE Nimbus Cloud Labs',
+              targetRole: 'Software Engineer',
+              interviewType: 'technical',
+              difficulty: 'medium',
+              status: 'completed',
+              createdAt: new Date().toISOString(),
+              questions: [
+                {
+                  index: 0,
+                  question: 'Explain database indexing.',
+                  skill: 'Databases',
+                  sourceLabel: 'AI-Generated Practice Question',
+                  isAiGenerated: true,
+                },
+              ],
+              transcripts: [{ questionIndex: 0, inputMode: 'typed', durationSeconds: 20, finalAnswer: 'B-trees speed up lookups.' }],
+              answerEvaluations: [{ questionIndex: 0, score: 85, explanation: 'Good answer.', turnSpeechMetrics: { wordCount: 4 } }],
+              communicationMetrics: { wordsPerMinute: 120, totalWords: 4, fillerWordCount: 0, fillerWordPercent: 0, avgAnswerLengthWords: 4, speakingDurationSeconds: 20, measurablePauseDurationSeconds: 0, vocabularyVariety: 90, clarityIndicator: 85 },
+              visualPresentationMetrics: { enabled: false },
+              reportSummary: { overallAnswerScore: 85, technicalScore: 85, hrBehavioralScore: 80, projectExplanationScore: 80, strongestAreas: ['Indexing'], weakestAreas: ['Metrics'], priorityImprovements: ['Add metrics'], recommendedNextSteps: ['Practice SQL'] },
+            },
+          },
+        };
+      }
+      return { data: { success: true, data: [] } };
+    });
+
+    const postSpy = vi.spyOn(api, 'post').mockImplementation(async (url) => {
+      if (url === '/live-interviews/start') {
+        return {
+          data: {
+            success: true,
+            data: {
+              session: {
+                _id: 'sess-1',
+                companyName: 'SAMPLE Nimbus Cloud Labs',
+                targetRole: 'Software Engineer',
+                interviewType: 'technical',
+                difficulty: 'medium',
+                durationMinutes: 20,
+                questionCount: 2,
+                status: 'active',
+                interviewerGreeting: 'Welcome to ASCENDRA.',
+                transcript: [{ speaker: 'ai', text: 'Explain database indexing.' }],
+              },
+              currentQuestion: {
+                index: 0,
+                question: 'Explain database indexing.',
+                skill: 'Databases',
+                sourceLabel: 'AI-Generated Practice Question',
+                isAiGenerated: true,
+              },
+            },
+          },
+        };
+      }
+      if (url === '/live-interviews/sess-1/answer') {
+        return {
+          data: {
+            success: true,
+            data: {
+              session: {
+                _id: 'sess-1',
+                companyName: 'SAMPLE Nimbus Cloud Labs',
+                targetRole: 'Software Engineer',
+                interviewType: 'technical',
+                durationMinutes: 20,
+                questionCount: 2,
+                status: 'active',
+                transcript: [
+                  { speaker: 'ai', text: 'Explain database indexing.' },
+                  { speaker: 'candidate', text: 'B-trees speed up lookups.' },
+                ],
+              },
+              evaluation: { score: 85, explanation: 'Clear indexing explanation.' },
+              transitionPhrase: 'Great explanation.',
+              nextQuestion: {
+                index: 1,
+                question: 'What write trade-offs do indexes introduce?',
+                skill: 'Databases',
+                sourceLabel: 'AI-Generated Adaptive Follow-Up',
+                isAiGenerated: true,
+                isFollowUp: true,
+              },
+            },
+          },
+        };
+      }
+      if (url === '/live-interviews/sess-1/complete') {
+        return {
+          data: {
+            success: true,
+            data: {
+              _id: 'sess-1',
+              companyName: 'SAMPLE Nimbus Cloud Labs',
+              targetRole: 'Software Engineer',
+              interviewType: 'technical',
+              difficulty: 'medium',
+              status: 'completed',
+              createdAt: new Date().toISOString(),
+              questions: [{ index: 0, question: 'Explain database indexing.', skill: 'Databases', sourceLabel: 'AI-Generated', isAiGenerated: true }],
+              transcripts: [{ questionIndex: 0, inputMode: 'typed', durationSeconds: 20, finalAnswer: 'B-trees speed up lookups.' }],
+              answerEvaluations: [{ questionIndex: 0, score: 85, explanation: 'Good answer.', turnSpeechMetrics: { wordCount: 4 } }],
+              communicationMetrics: { wordsPerMinute: 120, totalWords: 4, fillerWordCount: 0, fillerWordPercent: 0, avgAnswerLengthWords: 4, speakingDurationSeconds: 20, measurablePauseDurationSeconds: 0, vocabularyVariety: 90, clarityIndicator: 85 },
+              visualPresentationMetrics: { enabled: false },
+              reportSummary: { overallAnswerScore: 85, technicalScore: 85, hrBehavioralScore: 80, projectExplanationScore: 80, strongestAreas: ['Indexing'], weakestAreas: ['Metrics'], priorityImprovements: ['Add metrics'], recommendedNextSteps: ['Practice SQL'] },
+            },
+          },
+        };
+      }
+      return { data: { success: true, data: {} } };
+    });
+
+    render(
+      <QueryClientProvider client={qc}>
+        <ToastProvider>
+          <LiveInterviewPage initialView="setup" />
+        </ToastProvider>
+      </QueryClientProvider>
+    );
+
+    const enterBtn = await screen.findByRole('button', { name: /Enter Live Interview Room/i });
+    fireEvent.click(enterBtn);
+
+    const qMatches = await screen.findAllByText(/Explain database indexing\./i);
+    expect(qMatches.length).toBeGreaterThanOrEqual(1);
+
+    const editor = screen.getByLabelText(/Live interview response editor/i);
+    fireEvent.change(editor, { target: { value: 'B-trees speed up lookups using sorted pointers.' } });
+    fireEvent.click(screen.getByRole('button', { name: /Submit Answer & Continue/i }));
+
+    expect(await screen.findByText(/What write trade-offs do indexes introduce\?/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /End & Generate Report/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Live Interview Report/i)).toBeInTheDocument();
+      expect(screen.getByText(/Live interview completed!/i)).toBeInTheDocument();
+    });
+
+    getSpy.mockRestore();
+    postSpy.mockRestore();
   });
 
   it('renders separated report sections and guards session deletion with confirmation', () => {

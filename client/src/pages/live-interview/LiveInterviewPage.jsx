@@ -53,7 +53,8 @@ function formatClock(totalSeconds) {
 
 export function LiveInterviewPage({ initialView = 'setup' }) {
   const queryClient = useQueryClient();
-  const toast = useToast();
+  const { toast } = useToast();
+  const notify = (type, title, description = '') => toast({ type, title, description });
   const capabilities = getBrowserCapabilities();
 
   const [view, setView] = useState(initialView); // setup | room | report | privacy
@@ -99,6 +100,10 @@ export function LiveInterviewPage({ initialView = 'setup' }) {
   const recordedChunksRef = useRef([]);
   const visionRef = useRef(null);
   const turnStartRef = useRef(Date.now());
+  const transcriptEndRef = useRef(null);
+  const roomAudioCtxRef = useRef(null);
+  const roomAudioRafRef = useRef(null);
+  const dictationAudioStreamRef = useRef(null);
 
   const [isAiSpeaking, setIsAiSpeaking] = useState(false);
   const [aiMuted, setAiMuted] = useState(false);
@@ -120,6 +125,7 @@ export function LiveInterviewPage({ initialView = 'setup' }) {
   const [interimText, setInterimText] = useState('');
   const [pauseStats, setPauseStats] = useState({ count: 0, seconds: 0 });
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [roomMicLevel, setRoomMicLevel] = useState(0);
   const [lastTurnFeedback, setLastTurnFeedback] = useState(null);
   const [roomNotice, setRoomNotice] = useState('');
   const [isOnline, setIsOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
@@ -150,16 +156,23 @@ export function LiveInterviewPage({ initialView = 'setup' }) {
   const healthQuery = useQuery({
     queryKey: ['api-health'],
     queryFn: async () => (await api.get('/health')).data,
+    retry: 1,
   });
 
   const companiesQuery = useQuery({
     queryKey: ['companies-list-short'],
-    queryFn: async () => (await api.get('/companies?limit=40')).data.data || [],
+    queryFn: async () => {
+      const payload = (await api.get('/companies?limit=40')).data.data;
+      return Array.isArray(payload) ? payload : payload?.items || [];
+    },
   });
 
   const historyQuery = useQuery({
     queryKey: ['live-interviews-history'],
-    queryFn: async () => (await api.get('/live-interviews?limit=25')).data.data || [],
+    queryFn: async () => {
+      const payload = (await api.get('/live-interviews?limit=25')).data.data;
+      return Array.isArray(payload) ? payload : payload?.items || [];
+    },
   });
 
   const selectedSessionQuery = useQuery({
@@ -175,9 +188,26 @@ export function LiveInterviewPage({ initialView = 'setup' }) {
       (await api.get(`/live-interviews/compare?sessionA=${compareIds.a}&sessionB=${compareIds.b}`)).data.data,
   });
 
+  const stopRoomMicMeter = () => {
+    if (roomAudioRafRef.current) {
+      cancelAnimationFrame(roomAudioRafRef.current);
+      roomAudioRafRef.current = null;
+    }
+    if (roomAudioCtxRef.current) {
+      roomAudioCtxRef.current.close().catch(() => {});
+      roomAudioCtxRef.current = null;
+    }
+    if (dictationAudioStreamRef.current) {
+      dictationAudioStreamRef.current.getTracks().forEach((t) => t.stop());
+      dictationAudioStreamRef.current = null;
+    }
+    setRoomMicLevel(0);
+  };
+
   // Strict media & vision cleanup helper
   const stopAllLiveMedia = () => {
     stopSpeaking();
+    stopRoomMicMeter();
     if (recognizerRef.current) {
       recognizerRef.current.abort();
       recognizerRef.current = null;
@@ -185,6 +215,13 @@ export function LiveInterviewPage({ initialView = 'setup' }) {
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
       try {
         mediaRecorderRef.current.stop();
+      } catch {
+        // ignore stop errors
+      }
+    }
+    if (audioFallbackRecorderRef.current && audioFallbackRecorderRef.current.state !== 'inactive') {
+      try {
+        audioFallbackRecorderRef.current.stop();
       } catch {
         // ignore stop errors
       }
@@ -211,7 +248,20 @@ export function LiveInterviewPage({ initialView = 'setup' }) {
     setMicDictating(false);
     setScreenSharing(false);
     setVisionActive(false);
+    setAudioClipRecording(false);
   };
+
+  const stopAllRef = useRef(stopAllLiveMedia);
+  stopAllRef.current = stopAllLiveMedia;
+
+  useEffect(() => {
+    const handleUnload = () => stopAllRef.current();
+    window.addEventListener('beforeunload', handleUnload);
+    return () => {
+      window.removeEventListener('beforeunload', handleUnload);
+      stopAllRef.current();
+    };
+  }, []);
 
   useEffect(() => {
     const handleOnline = () => setIsOnline(true);
@@ -224,17 +274,13 @@ export function LiveInterviewPage({ initialView = 'setup' }) {
         setRoomNotice('Audio/video device change detected. Verify your mic & camera indicators.');
       }
     };
-    const handleUnload = () => stopAllLiveMedia();
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
     navigator.mediaDevices?.addEventListener?.('devicechange', handleDeviceChange);
-    window.addEventListener('beforeunload', handleUnload);
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
       navigator.mediaDevices?.removeEventListener?.('devicechange', handleDeviceChange);
-      window.removeEventListener('beforeunload', handleUnload);
-      stopAllLiveMedia();
     };
   }, [view]);
 
@@ -247,6 +293,11 @@ export function LiveInterviewPage({ initialView = 'setup' }) {
       // ignore storage quota errors
     }
   }, [answerDraft, activeSession?._id, view]);
+
+  // Auto-scroll conversation transcript
+  useEffect(() => {
+    transcriptEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [activeSession?.transcript?.length]);
 
   // Session timer when active
   useEffect(() => {
@@ -273,13 +324,14 @@ export function LiveInterviewPage({ initialView = 'setup' }) {
     }
   }, [view, screenSharing]);
 
-  const speakPrompt = (textToSpeak) => {
+  const speakPrompt = (textToSpeak, forceSpeak = false) => {
     speakText({
       text: textToSpeak,
       voiceURI: config.preferredVoice,
       rate: config.speechRate,
       volume: config.volume,
       muted: aiMuted,
+      forceSpeak,
       onStart: () => setIsAiSpeaking(true),
       onEnd: () => setIsAiSpeaking(false),
       onError: (msg) => {
@@ -328,16 +380,41 @@ export function LiveInterviewPage({ initialView = 'setup' }) {
     }
   };
 
-  const startDictation = () => {
+  const startDictation = async () => {
     if (!consent.micConsent) {
-      toast.info('Microphone consent is disabled; use the answer box to type your response.');
+      notify('info', 'Microphone consent is disabled', 'Use the answer box to type your response.');
       return;
     }
     if (!capabilities.hasSpeechRecognition) {
-      setRoomNotice('Speech dictation is unavailable in this browser—type or edit your response directly.');
+      setRoomNotice('Speech dictation is unavailable in this browser—use Record Audio Fallback or type your response.');
       return;
     }
     if (recognizerRef.current) recognizerRef.current.abort();
+    stopRoomMicMeter();
+
+    if (capabilities.hasGetUserMedia && (window.AudioContext || window.webkitAudioContext)) {
+      try {
+        const micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        dictationAudioStreamRef.current = micStream;
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        const ctx = new Ctx();
+        roomAudioCtxRef.current = ctx;
+        const source = ctx.createMediaStreamSource(micStream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 128;
+        source.connect(analyser);
+        const data = new Uint8Array(analyser.frequencyBinCount);
+        const loop = () => {
+          analyser.getByteFrequencyData(data);
+          const avg = data.reduce((a, b) => a + b, 0) / data.length;
+          setRoomMicLevel(Math.min(100, Math.round(avg * 1.9)));
+          roomAudioRafRef.current = requestAnimationFrame(loop);
+        };
+        loop();
+      } catch {
+        // Proceed with SpeechRecognition even if AudioContext meter fails
+      }
+    }
 
     const recognizer = createSpeechRecognizer({
       onTranscript: (chunk) => {
@@ -352,10 +429,14 @@ export function LiveInterviewPage({ initialView = 'setup' }) {
           seconds: Number((prev.seconds + gapSec).toFixed(2)),
         })),
       onError: (msg) => {
+        stopRoomMicMeter();
         setMicDictating(false);
         setRoomNotice(msg);
       },
-      onEnd: () => setMicDictating(false),
+      onEnd: () => {
+        stopRoomMicMeter();
+        setMicDictating(false);
+      },
     });
 
     if (recognizer) {
@@ -364,12 +445,14 @@ export function LiveInterviewPage({ initialView = 'setup' }) {
         recognizer.start();
         setMicDictating(true);
       } catch {
+        stopRoomMicMeter();
         setMicDictating(false);
       }
     }
   };
 
   const stopDictation = () => {
+    stopRoomMicMeter();
     if (recognizerRef.current) {
       recognizerRef.current.stop();
       recognizerRef.current = null;
@@ -401,7 +484,7 @@ export function LiveInterviewPage({ initialView = 'setup' }) {
       setVisionActive(false);
     } else {
       if (!cameraOn) {
-        toast.info('Turn on your camera first to use visual framing checks.');
+        notify('info', 'Turn on your camera first', 'Enable your webcam tile to run visual framing checks.');
         return;
       }
       if (!visionRef.current) {
@@ -427,7 +510,7 @@ export function LiveInterviewPage({ initialView = 'setup' }) {
     }
 
     if (!capabilities.hasGetDisplayMedia) {
-      toast.error('Screen sharing is not supported in this browser.');
+      notify('error', 'Screen sharing is not supported in this browser.');
       return;
     }
     try {
@@ -441,7 +524,7 @@ export function LiveInterviewPage({ initialView = 'setup' }) {
           screenStreamRef.current = null;
           if (screenVideoRef.current) screenVideoRef.current.srcObject = null;
           setScreenSharing(false);
-          toast.info('Screen sharing ended.');
+          notify('info', 'Screen sharing ended.');
         };
       }
       if (activeSession?._id) {
@@ -458,11 +541,11 @@ export function LiveInterviewPage({ initialView = 'setup' }) {
 
   const toggleLocalRecording = async () => {
     if (!consent.recordingConsent) {
-      toast.info('Enable local recording consent in Setup to record locally.');
+      notify('info', 'Local recording consent disabled', 'Enable local recording consent in Setup first.');
       return;
     }
     if (!capabilities.hasMediaRecorder) {
-      toast.error('MediaRecorder is unavailable in this browser.');
+      notify('error', 'MediaRecorder is unavailable in this browser.');
       return;
     }
 
@@ -477,7 +560,6 @@ export function LiveInterviewPage({ initialView = 'setup' }) {
       return;
     }
 
-    // Start recording combining available video + mic audio
     try {
       const tracks = [];
       if (cameraStreamRef.current) {
@@ -494,7 +576,7 @@ export function LiveInterviewPage({ initialView = 'setup' }) {
         micStreamRef.current.getAudioTracks().forEach((t) => tracks.push(t));
       }
       if (tracks.length === 0) {
-        toast.error('Enable camera or microphone to record a local preview.');
+        notify('error', 'Enable camera or microphone to record a local preview.');
         return;
       }
 
@@ -517,9 +599,9 @@ export function LiveInterviewPage({ initialView = 'setup' }) {
       mediaRecorderRef.current = recorder;
       recorder.start(1000);
       setRecordingState('recording');
-      toast.success('Local recording started (saved in browser memory only).');
+      notify('success', 'Local recording started', 'Stored in browser memory only until downloaded.');
     } catch {
-      toast.error('Could not start local recording.');
+      notify('error', 'Could not start local recording.');
     }
   };
 
@@ -564,7 +646,7 @@ export function LiveInterviewPage({ initialView = 'setup' }) {
       queryClient.invalidateQueries({ queryKey: ['live-interviews-history'] });
     },
     onError: (err) => {
-      toast.error(err?.response?.data?.error?.message || 'Could not start live interview room');
+      notify('error', 'Could not start live interview room', err?.response?.data?.error?.message || err?.message);
     },
   });
 
@@ -591,7 +673,7 @@ export function LiveInterviewPage({ initialView = 'setup' }) {
       });
       return res.data.data;
     },
-      onSuccess: (data) => {
+    onSuccess: (data) => {
       try {
         window.localStorage.removeItem(`ascendra_live_draft_${activeSession._id}`);
       } catch {
@@ -618,7 +700,7 @@ export function LiveInterviewPage({ initialView = 'setup' }) {
       }
     },
     onError: (err) => {
-      toast.error(err?.response?.data?.error?.message || 'Failed to submit answer');
+      notify('error', 'Failed to submit answer', err?.response?.data?.error?.message || 'Please retry.');
     },
   });
 
@@ -636,9 +718,9 @@ export function LiveInterviewPage({ initialView = 'setup' }) {
       if (updated.status === 'paused') {
         stopDictation();
         stopSpeaking();
-        toast.info('Interview paused.');
+        notify('info', 'Interview paused');
       } else {
-        toast.success('Interview resumed.');
+        notify('success', 'Interview resumed');
       }
     },
   });
@@ -652,7 +734,7 @@ export function LiveInterviewPage({ initialView = 'setup' }) {
       return;
     }
     if (!consent.micConsent || !capabilities.hasGetUserMedia || !capabilities.hasMediaRecorder) {
-      toast.info('Audio clip fallback requires microphone consent and MediaRecorder support.');
+      notify('info', 'Audio clip fallback requires microphone consent and MediaRecorder support.');
       return;
     }
     try {
@@ -673,7 +755,7 @@ export function LiveInterviewPage({ initialView = 'setup' }) {
       recorder.start();
       setAudioClipRecording(true);
     } catch {
-      toast.error('Microphone unavailable for audio fallback—use typed input.');
+      notify('error', 'Microphone unavailable for audio fallback', 'Use typed input instead.');
     }
   };
 
@@ -690,12 +772,12 @@ export function LiveInterviewPage({ initialView = 'setup' }) {
       if (payload?.transcript) {
         setRawTranscript(payload.transcript);
         setAnswerDraft((prev) => (prev ? `${prev} ${payload.transcript}` : payload.transcript));
-        toast.success('Audio clip transcribed into the answer editor.');
+        notify('success', 'Audio clip transcribed into the answer editor.');
       } else {
-        toast.info(payload?.message || 'Server transcription not configured; type your answer below.');
+        notify('info', 'Server transcription not configured', payload?.message || 'Type your answer below.');
       }
     } catch (err) {
-      toast.error(err?.response?.data?.error?.message || 'Transcription unavailable; type your answer.');
+      notify('error', 'Transcription unavailable', err?.response?.data?.error?.message || 'Type your answer below.');
     } finally {
       setTranscribingAudio(false);
     }
@@ -720,9 +802,9 @@ export function LiveInterviewPage({ initialView = 'setup' }) {
       }
       setView('room');
       await initCameraAndVision();
-      toast.success('Resumed your unfinished interview session.');
+      notify('success', 'Resumed your unfinished interview session.');
     } catch {
-      toast.error('Could not resume session.');
+      notify('error', 'Could not resume session.');
     }
   };
 
@@ -741,30 +823,34 @@ export function LiveInterviewPage({ initialView = 'setup' }) {
       setSelectedReportId(completed._id);
       setView('report');
       queryClient.invalidateQueries({ queryKey: ['live-interviews-history'] });
-      toast.success('Live interview completed and report generated!');
+      notify('success', 'Live interview completed!', 'Your performance report is ready.');
     },
     onError: (err) => {
-      toast.error(err?.response?.data?.error?.message || 'Could not finalize live report');
+      notify('error', 'Could not finalize live report', err?.response?.data?.error?.message);
     },
   });
 
   const syncTasksMutation = useMutation({
     mutationFn: async (sessionId) => (await api.post(`/live-interviews/${sessionId}/tasks/sync`)).data.data,
     onSuccess: (res) => {
-      toast.success(`Added ${res.createdTasks?.length || 0} practice tasks to Study Planner!`);
+      notify('success', `Added ${res.createdTasks?.length || 0} tasks to Study Planner!`);
       queryClient.invalidateQueries({ queryKey: ['planner-tasks'] });
     },
-    onError: (err) => toast.error(err?.response?.data?.error?.message || 'Failed to add tasks'),
+    onError: (err) => notify('error', 'Failed to add tasks', err?.response?.data?.error?.message),
   });
 
   const deleteMutation = useMutation({
     mutationFn: async (sessionId) => (await api.delete(`/live-interviews/${sessionId}`)).data,
-    onSuccess: () => {
-      toast.success('Session data permanently deleted.');
+    onSuccess: (_data, deletedId) => {
+      notify('success', 'Session data permanently deleted.');
       setSelectedReportId(null);
+      if (activeSession?._id === deletedId) setActiveSession(null);
+      queryClient.setQueryData(['live-interviews-history'], (old) =>
+        Array.isArray(old) ? old.filter((s) => s._id !== deletedId) : []
+      );
       queryClient.invalidateQueries({ queryKey: ['live-interviews-history'] });
     },
-    onError: (err) => toast.error(err?.response?.data?.error?.message || 'Failed to delete session'),
+    onError: (err) => notify('error', 'Failed to delete session', err?.response?.data?.error?.message),
   });
 
   if (view === 'privacy') {
@@ -817,6 +903,7 @@ export function LiveInterviewPage({ initialView = 'setup' }) {
           voices={voices}
           capabilities={capabilities}
           apiConnected={!healthQuery.isError}
+          onRetryHealth={() => healthQuery.refetch()}
           isOnline={isOnline}
           config={config}
           setConfig={setConfig}
@@ -844,6 +931,8 @@ export function LiveInterviewPage({ initialView = 'setup' }) {
   const currentNum = Math.min(totalQ, (currentQuestion?.index ?? 0) + 1);
   const currentCheck = visionSummary?.currentCheck || {};
   const isPaused = activeSession?.status === 'paused';
+  const durationLimitSec = (activeSession?.durationMinutes || config.durationMinutes) * 60;
+  const framingGood = Boolean(currentCheck.faceVisible && currentCheck.inFrame);
 
   return (
     <div className="min-h-[calc(100vh-4rem)] bg-slate-950 text-slate-100">
@@ -871,6 +960,9 @@ export function LiveInterviewPage({ initialView = 'setup' }) {
               <Radio className="mr-1 h-3 w-3 animate-pulse" />
               REC (Local)
             </Badge>
+          )}
+          {durationLimitSec - elapsedSeconds <= 120 && (
+            <Badge variant="warning">Wrapping up soon</Badge>
           )}
           <div className="flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1 text-xs font-mono text-slate-200">
             <Clock className="h-3.5 w-3.5 text-indigo-400" />
@@ -940,7 +1032,7 @@ export function LiveInterviewPage({ initialView = 'setup' }) {
                 <Button
                   size="sm"
                   variant="secondary"
-                  onClick={() => currentQuestion && speakPrompt(currentQuestion.question)}
+                  onClick={() => currentQuestion && speakPrompt(currentQuestion.question, true)}
                 >
                   <Volume2 className="mr-1 h-3.5 w-3.5" />
                   Replay Question
@@ -983,10 +1075,10 @@ export function LiveInterviewPage({ initialView = 'setup' }) {
                 <Mic className={`h-4 w-4 ${micDictating ? 'animate-pulse text-emerald-400' : 'text-slate-400'}`} />
                 {micDictating
                   ? 'Microphone Dictation Active — speak naturally, then edit before submitting'
-                  : 'Dictation Paused — click Start Mic or type your answer directly'}
+                  : 'Dictation Paused — click Speak Answer or type your answer directly'}
               </div>
               <div className="flex flex-wrap gap-2">
-                {!capabilities.hasSpeechRecognition && capabilities.hasMediaRecorder && (
+                {capabilities.hasMediaRecorder && (
                   <Button
                     size="sm"
                     variant={audioClipRecording ? 'danger' : 'secondary'}
@@ -994,7 +1086,7 @@ export function LiveInterviewPage({ initialView = 'setup' }) {
                     onClick={toggleAudioClipFallback}
                   >
                     <Radio className="mr-1.5 h-3.5 w-3.5" />
-                    {audioClipRecording ? 'Stop Audio Clip' : 'Record Audio Fallback'}
+                    {audioClipRecording ? 'Stop Audio Clip' : 'Record Audio Clip'}
                   </Button>
                 )}
                 <Button
@@ -1037,10 +1129,28 @@ export function LiveInterviewPage({ initialView = 'setup' }) {
               disabled={isPaused || answerMutation.isPending}
               value={answerDraft}
               onChange={(e) => setAnswerDraft(e.target.value)}
-              placeholder="Your spoken answer appears here automatically. You can freely edit or type your response before clicking Submit Answer..."
+              onKeyDown={(e) => {
+                if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !isPaused && answerDraft.trim().length >= 3) {
+                  e.preventDefault();
+                  answerMutation.mutate();
+                }
+              }}
+              placeholder="Your spoken answer appears here automatically. You can freely edit or type your response (Ctrl+Enter to submit)..."
               className="w-full rounded-xl border border-slate-700 bg-slate-950 p-3 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
               aria-label="Live interview response editor"
             />
+
+            {micDictating && (
+              <div className="mt-2 flex items-center gap-2 text-[11px] text-emerald-300">
+                <span>Mic Signal</span>
+                <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-800">
+                  <div
+                    className="h-full rounded-full bg-emerald-400 transition-all duration-75"
+                    style={{ width: `${Math.max(8, roomMicLevel)}%` }}
+                  />
+                </div>
+              </div>
+            )}
 
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs text-slate-400">
@@ -1084,7 +1194,15 @@ export function LiveInterviewPage({ initialView = 'setup' }) {
               </div>
             </div>
 
-            <div className="relative aspect-video overflow-hidden rounded-xl bg-slate-950">
+            <div
+              className={`relative aspect-video overflow-hidden rounded-xl bg-slate-950 ring-2 ${
+                visionActive
+                  ? framingGood
+                    ? 'ring-emerald-500/60'
+                    : 'ring-amber-500/60'
+                  : 'ring-slate-800'
+              }`}
+            >
               {cameraOn ? (
                 <video ref={userVideoRef} muted playsInline className="h-full w-full object-cover" />
               ) : (
@@ -1174,6 +1292,7 @@ export function LiveInterviewPage({ initialView = 'setup' }) {
                     </div>
                   ))}
                   {answerMutation.isPending && <Skeleton className="h-12 w-full bg-slate-800" />}
+                  <div ref={transcriptEndRef} />
                 </div>
               )}
             </CardContent>
