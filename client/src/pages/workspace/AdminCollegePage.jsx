@@ -1,0 +1,720 @@
+import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import {
+  CheckCircle2,
+  Download,
+  FileSpreadsheet,
+  Plus,
+  ShieldCheck,
+  Trash2,
+  Users,
+  XCircle,
+} from 'lucide-react';
+import { api, getApiErrorMessage } from '@/api/client';
+import { useAuth } from '@/context/AuthContext';
+import { useTheme } from '@/context/ThemeContext';
+import {
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  EmptyState,
+  Input,
+  Modal,
+  Pagination,
+  Select,
+  SkeletonCard,
+  Stat,
+  Table,
+  Tabs,
+  useToast,
+} from '@/components/ui';
+
+export function AdminCollegePage() {
+  const { user } = useAuth();
+  const { resolvedTheme } = useTheme();
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+
+  const [tab, setTab] = useState('overview');
+  const [usersPage, setUsersPage] = useState(1);
+  const [modPage, setModPage] = useState(1);
+  const [modStatus, setModStatus] = useState('pending');
+  const [auditPage, setAuditPage] = useState(1);
+  const [qPage, setQPage] = useState(1);
+
+  const [companyForm, setCompanyForm] = useState({
+    name: '',
+    industry: 'Technology',
+    tier: 'dream',
+    averagePackageLpa: '12',
+    rolesText: 'Software Engineer',
+    skillsText: 'React, Node.js',
+  });
+
+  const [questionForm, setQuestionForm] = useState({
+    title: '',
+    prompt: '',
+    category: 'dsa',
+    dsaTopic: 'arrays',
+    difficulty: 'medium',
+    roundType: 'coding',
+  });
+
+  const [csvEntity, setCsvEntity] = useState('companies');
+  const [csvText, setCsvText] = useState(
+    'name,industry,tier,visitingStatus,averagePackageLpa,rolesOffered\nSAMPLE Demo Corp,SaaS,dream,active,14,Software Engineer|Product Analyst'
+  );
+  const [importResult, setImportResult] = useState(null);
+
+  const [moderateTarget, setModerateTarget] = useState(null);
+  const [moderateReason, setModerateReason] = useState('');
+
+  const { data: overview, isLoading: loadingOverview } = useQuery({
+    queryKey: ['admin-overview'],
+    queryFn: async () => {
+      const { data } = await api.get('/admin/overview');
+      return data.data;
+    },
+  });
+
+  const { data: analytics } = useQuery({
+    queryKey: ['admin-analytics'],
+    queryFn: async () => {
+      const { data } = await api.get('/admin/analytics');
+      return data.data;
+    },
+  });
+
+  const { data: usersData, isLoading: loadingUsers } = useQuery({
+    queryKey: ['admin-users', usersPage],
+    queryFn: async () => {
+      const { data } = await api.get('/admin/users', { params: { page: usersPage, limit: 10 } });
+      return data.data;
+    },
+  });
+
+  const { data: companiesData } = useQuery({
+    queryKey: ['admin-companies-list'],
+    queryFn: async () => {
+      const { data } = await api.get('/companies', { params: { limit: 30 } });
+      return data.data;
+    },
+  });
+
+  const { data: questionsData } = useQuery({
+    queryKey: ['admin-questions', qPage],
+    queryFn: async () => {
+      const { data } = await api.get('/admin/questions', { params: { page: qPage, limit: 8 } });
+      return data.data;
+    },
+  });
+
+  const { data: modData } = useQuery({
+    queryKey: ['admin-moderation', modPage, modStatus],
+    queryFn: async () => {
+      const { data } = await api.get('/experiences/moderation/queue', {
+        params: { page: modPage, limit: 8, status: modStatus },
+      });
+      return data.data;
+    },
+  });
+
+  const { data: auditData } = useQuery({
+    queryKey: ['admin-audit', auditPage],
+    queryFn: async () => {
+      const { data } = await api.get('/admin/audit-logs', { params: { page: auditPage, limit: 12 } });
+      return data.data;
+    },
+  });
+
+  const updateUserMutation = useMutation({
+    mutationFn: ({ id, payload }) => api.patch(`/admin/users/${id}`, payload),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['admin-users'] });
+      toast({ title: 'User updated', type: 'success' });
+    },
+    onError: (err) => toast({ title: 'Failed', description: getApiErrorMessage(err), type: 'error' }),
+  });
+
+  const createCompanyMutation = useMutation({
+    mutationFn: (payload) => api.post('/admin/companies', payload),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['admin-companies-list'] });
+      queryClient.invalidateQueries({ queryKey: ['companies'] });
+      setCompanyForm({
+        name: '',
+        industry: 'Technology',
+        tier: 'dream',
+        averagePackageLpa: '12',
+        rolesText: 'Software Engineer',
+        skillsText: 'React, Node.js',
+      });
+      toast({ title: 'Company added', type: 'success' });
+    },
+    onError: (err) => toast({ title: 'Failed', description: getApiErrorMessage(err), type: 'error' }),
+  });
+
+  const deleteCompanyMutation = useMutation({
+    mutationFn: (id) => api.delete(`/admin/companies/${id}`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['admin-companies-list'] });
+      toast({ title: 'Company removed', type: 'info' });
+    },
+  });
+
+  const createQuestionMutation = useMutation({
+    mutationFn: (payload) => api.post('/admin/questions', payload),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['admin-questions'] });
+      setQuestionForm({
+        title: '',
+        prompt: '',
+        category: 'dsa',
+        dsaTopic: 'arrays',
+        difficulty: 'medium',
+        roundType: 'coding',
+      });
+      toast({ title: 'Question added', type: 'success' });
+    },
+    onError: (err) => toast({ title: 'Failed', description: getApiErrorMessage(err), type: 'error' }),
+  });
+
+  const deleteQuestionMutation = useMutation({
+    mutationFn: (id) => api.delete(`/admin/questions/${id}`),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['admin-questions'] }),
+  });
+
+  const csvImportMutation = useMutation({
+    mutationFn: () => api.post(`/admin/import/${csvEntity}`, { csvText }),
+    onSuccess: (res) => {
+      setImportResult(res.data.data);
+      queryClient.invalidateQueries({ queryKey: ['admin-companies-list'] });
+      queryClient.invalidateQueries({ queryKey: ['admin-questions'] });
+      toast({
+        title: `Imported ${res.data.data.importedCount} row(s)`,
+        description:
+          res.data.data.failedCount > 0
+            ? `${res.data.data.failedCount} row(s) had validation errors.`
+            : 'All rows imported cleanly.',
+        type: res.data.data.failedCount > 0 ? 'info' : 'success',
+      });
+    },
+    onError: (err) => toast({ title: 'Import failed', description: getApiErrorMessage(err), type: 'error' }),
+  });
+
+  const moderateMutation = useMutation({
+    mutationFn: ({ id, action, reason }) =>
+      api.patch(`/experiences/${id}/moderate`, { action, reason }),
+    onSuccess: () => {
+      setModerateTarget(null);
+      setModerateReason('');
+      queryClient.invalidateQueries({ queryKey: ['admin-moderation'] });
+      queryClient.invalidateQueries({ queryKey: ['experiences'] });
+      queryClient.invalidateQueries({ queryKey: ['admin-audit'] });
+      toast({ title: 'Moderation decision recorded', type: 'success' });
+    },
+    onError: (err) => toast({ title: 'Failed', description: getApiErrorMessage(err), type: 'error' }),
+  });
+
+  const downloadErrorReport = () => {
+    if (!importResult?.errorReportCsv) return;
+    const blob = new Blob([importResult.errorReportCsv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `ascendra-${csvEntity}-import-errors.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-extrabold tracking-tight">Placement Office Console</h1>
+        <p className="text-sm text-slate-600 dark:text-slate-400">
+          Manage companies, questions, moderation queue, users, and audit logs for {user?.college?.name}.
+        </p>
+      </div>
+
+      <Tabs
+        activeTab={tab}
+        onChange={setTab}
+        tabs={[
+          { id: 'overview', label: 'Analytics' },
+          { id: 'moderation', label: `Moderation (${overview?.pendingExperiencesCount ?? 0})` },
+          { id: 'catalog', label: 'Companies & Questions' },
+          { id: 'import', label: 'CSV Import' },
+          { id: 'users', label: 'Users' },
+          { id: 'audit', label: 'Audit Logs' },
+        ]}
+      />
+
+      {tab === 'overview' && (
+        <div className="space-y-6">
+          {loadingOverview ? (
+            <SkeletonCard />
+          ) : (
+            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <Stat label="Active Users" value={analytics?.activeUsers ?? 0} icon={Users} />
+              <Stat label="Total Submissions" value={analytics?.submissionsTotal ?? 0} icon={ShieldCheck} />
+              <Stat label="Companies" value={overview?.companiesCount ?? 0} />
+              <Stat label="Questions Bank" value={overview?.questionsCount ?? 0} />
+            </div>
+          )}
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Popular Companies by Applications</CardTitle>
+            </CardHeader>
+            <CardContent className="h-72">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={analytics?.popularCompanies || []}>
+                  <CartesianGrid strokeDasharray="3 3" stroke={resolvedTheme === 'dark' ? '#1e293b' : '#e2e8f0'} />
+                  <XAxis dataKey="company" tick={{ fontSize: 11 }} />
+                  <YAxis allowDecimals={false} />
+                  <Tooltip />
+                  <Bar dataKey="applications" fill="#4f46e5" radius={[8, 8, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
+      {tab === 'moderation' && (
+        <div className="space-y-4">
+          <div className="w-48">
+            <Select
+              aria-label="Filter moderation queue"
+              value={modStatus}
+              onChange={(e) => {
+                setModStatus(e.target.value);
+                setModPage(1);
+              }}
+              options={[
+                { value: 'pending', label: 'Pending Review' },
+                { value: 'reported', label: 'Reported Posts' },
+                { value: 'approved', label: 'Approved' },
+                { value: 'rejected', label: 'Rejected' },
+              ]}
+            />
+          </div>
+
+          {(modData?.items || []).length === 0 ? (
+            <EmptyState title="Moderation queue is clear" />
+          ) : (
+            <>
+              <div className="space-y-3">
+                {modData.items.map((exp) => (
+                  <Card key={exp.id}>
+                    <CardContent className="p-5 flex flex-wrap items-start justify-between gap-4">
+                      <div className="space-y-1 max-w-2xl">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge variant="primary">{exp.companyName}</Badge>
+                          <Badge variant="neutral">{exp.role}</Badge>
+                          <Badge variant="warning">{exp.verificationStatus}</Badge>
+                          {exp.reportsCount > 0 && (
+                            <Badge variant="danger">{exp.reportsCount} report(s)</Badge>
+                          )}
+                          {exp.isSample && <Badge variant="amber">SAMPLE</Badge>}
+                        </div>
+                        <p className="text-xs text-slate-500">
+                          Author: {exp.author?.name} ({exp.author?.role})
+                        </p>
+                        <p className="text-sm text-slate-700 dark:text-slate-300">{exp.tips}</p>
+                      </div>
+                      <div className="flex gap-2">
+                        <Button
+                          size="sm"
+                          onClick={() => {
+                            setModerateTarget({ exp, action: 'approve' });
+                            setModerateReason('Verified for campus peers');
+                          }}
+                        >
+                          <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                          Approve
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          onClick={() => {
+                            setModerateTarget({ exp, action: 'reject' });
+                            setModerateReason('');
+                          }}
+                        >
+                          <XCircle className="h-4 w-4" aria-hidden="true" />
+                          Reject
+                        </Button>
+                      </div>
+                    </CardContent>
+                  </Card>
+                ))}
+              </div>
+              <Pagination pagination={modData.pagination} onPageChange={setModPage} />
+            </>
+          )}
+        </div>
+      )}
+
+      {tab === 'catalog' && (
+        <div className="grid lg:grid-cols-2 gap-6">
+          <Card>
+            <CardHeader>
+              <CardTitle>Add Company</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  createCompanyMutation.mutate({
+                    name: companyForm.name,
+                    industry: companyForm.industry,
+                    tier: companyForm.tier,
+                    averagePackageLpa: Number(companyForm.averagePackageLpa),
+                    rolesOffered: companyForm.rolesText.split(',').map((s) => s.trim()).filter(Boolean),
+                    requiredSkills: companyForm.skillsText.split(',').map((s) => s.trim()).filter(Boolean),
+                  });
+                }}
+                className="space-y-3"
+              >
+                <Input
+                  label="Company name"
+                  required
+                  value={companyForm.name}
+                  onChange={(e) => setCompanyForm({ ...companyForm, name: e.target.value })}
+                />
+                <div className="grid grid-cols-2 gap-3">
+                  <Input
+                    label="Industry"
+                    value={companyForm.industry}
+                    onChange={(e) => setCompanyForm({ ...companyForm, industry: e.target.value })}
+                  />
+                  <Input
+                    label="Avg Package (LPA)"
+                    type="number"
+                    value={companyForm.averagePackageLpa}
+                    onChange={(e) =>
+                      setCompanyForm({ ...companyForm, averagePackageLpa: e.target.value })
+                    }
+                  />
+                </div>
+                <Input
+                  label="Roles (comma-separated)"
+                  value={companyForm.rolesText}
+                  onChange={(e) => setCompanyForm({ ...companyForm, rolesText: e.target.value })}
+                />
+                <Button type="submit" size="sm" loading={createCompanyMutation.isPending}>
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  Save Company
+                </Button>
+              </form>
+
+              <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-64 overflow-y-auto pt-2">
+                {(companiesData?.items || []).map((c) => (
+                  <div key={c.id} className="py-2 flex items-center justify-between text-xs">
+                    <span className="font-semibold">
+                      {c.name} ({c.averagePackageLpa} LPA)
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={`Delete ${c.name}`}
+                      onClick={() => deleteCompanyMutation.mutate(c.id)}
+                      className="text-slate-400 hover:text-red-600 p-1"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Add Interview Question</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  createQuestionMutation.mutate(questionForm);
+                }}
+                className="space-y-3"
+              >
+                <Input
+                  label="Question title"
+                  required
+                  value={questionForm.title}
+                  onChange={(e) => setQuestionForm({ ...questionForm, title: e.target.value })}
+                />
+                <Input
+                  label="Prompt"
+                  required
+                  value={questionForm.prompt}
+                  onChange={(e) => setQuestionForm({ ...questionForm, prompt: e.target.value })}
+                />
+                <div className="grid grid-cols-2 gap-3">
+                  <Select
+                    label="DSA Topic"
+                    value={questionForm.dsaTopic}
+                    onChange={(e) => setQuestionForm({ ...questionForm, dsaTopic: e.target.value })}
+                    options={[
+                      { value: 'arrays', label: 'Arrays' },
+                      { value: 'hashing', label: 'Hashing' },
+                      { value: 'trees', label: 'Trees' },
+                      { value: 'graphs', label: 'Graphs' },
+                      { value: 'dp', label: 'DP' },
+                    ]}
+                  />
+                  <Select
+                    label="Difficulty"
+                    value={questionForm.difficulty}
+                    onChange={(e) => setQuestionForm({ ...questionForm, difficulty: e.target.value })}
+                    options={[
+                      { value: 'easy', label: 'Easy' },
+                      { value: 'medium', label: 'Medium' },
+                      { value: 'hard', label: 'Hard' },
+                    ]}
+                  />
+                </div>
+                <Button type="submit" size="sm" loading={createQuestionMutation.isPending}>
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  Add Question
+                </Button>
+              </form>
+
+              <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-56 overflow-y-auto pt-2">
+                {(questionsData?.items || []).map((q) => (
+                  <div key={q._id} className="py-2 flex items-center justify-between text-xs gap-2">
+                    <span className="font-semibold truncate">{q.title}</span>
+                    <button
+                      type="button"
+                      aria-label={`Delete ${q.title}`}
+                      onClick={() => deleteQuestionMutation.mutate(q._id)}
+                      className="text-slate-400 hover:text-red-600 p-1 shrink-0"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <Pagination pagination={questionsData?.pagination} onPageChange={setQPage} />
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
+      {tab === 'import' && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <FileSpreadsheet className="h-5 w-5 text-indigo-600" aria-hidden="true" />
+              Bulk CSV Import with Row-Level Validation
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="w-56">
+              <Select
+                label="Entity to import"
+                value={csvEntity}
+                onChange={(e) => setCsvEntity(e.target.value)}
+                options={[
+                  { value: 'companies', label: 'Companies CSV' },
+                  { value: 'questions', label: 'Questions CSV' },
+                ]}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label htmlFor="csv-textarea" className="block text-sm font-medium">
+                Paste CSV rows
+              </label>
+              <textarea
+                id="csv-textarea"
+                rows={6}
+                value={csvText}
+                onChange={(e) => setCsvText(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-3 font-mono text-xs"
+              />
+            </div>
+            <Button onClick={() => csvImportMutation.mutate()} loading={csvImportMutation.isPending}>
+              Run Validated Import
+            </Button>
+
+            {importResult && (
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-2 text-xs">
+                <p className="font-bold">
+                  Imported: {importResult.importedCount} &bull; Failed: {importResult.failedCount}
+                </p>
+                {importResult.errors?.map((err) => (
+                  <p key={err.rowNumber} className="text-red-600 dark:text-red-400">
+                    Row {err.rowNumber}: {err.message}
+                  </p>
+                ))}
+                {importResult.errorReportCsv && (
+                  <Button size="sm" variant="outline" onClick={downloadErrorReport}>
+                    <Download className="h-4 w-4" aria-hidden="true" />
+                    Download Error Report CSV
+                  </Button>
+                )}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {tab === 'users' && (
+        <div className="space-y-4">
+          {loadingUsers ? (
+            <SkeletonCard />
+          ) : (
+            <>
+              <Table
+                data={usersData?.items || []}
+                columns={[
+                  {
+                    key: 'name',
+                    header: 'Member',
+                    render: (row) => (
+                      <div>
+                        <div className="font-semibold flex items-center gap-2">
+                          <span>{row.name}</span>
+                          {row.isSample && <Badge variant="amber">SAMPLE</Badge>}
+                        </div>
+                        <div className="text-xs text-slate-500">{row.email}</div>
+                      </div>
+                    ),
+                  },
+                  {
+                    key: 'role',
+                    header: 'Role',
+                    render: (row) =>
+                      row.id === user?.id ? (
+                        <Badge variant="primary">{row.role}</Badge>
+                      ) : (
+                        <Select
+                          aria-label={`Change role for ${row.name}`}
+                          value={row.role}
+                          onChange={(e) =>
+                            updateUserMutation.mutate({
+                              id: row.id,
+                              payload: { role: e.target.value },
+                            })
+                          }
+                          options={[
+                            { value: 'student', label: 'student' },
+                            { value: 'alumni', label: 'alumni' },
+                            { value: 'admin', label: 'admin' },
+                          ]}
+                        />
+                      ),
+                  },
+                  {
+                    key: 'actions',
+                    header: 'Status',
+                    render: (row) =>
+                      row.id === user?.id ? (
+                        <Badge variant="neutral">Current User</Badge>
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() =>
+                            updateUserMutation.mutate({
+                              id: row.id,
+                              payload: { isActive: row.isActive === false },
+                            })
+                          }
+                        >
+                          {row.isActive === false ? 'Activate' : 'Deactivate'}
+                        </Button>
+                      ),
+                  },
+                ]}
+              />
+              <Pagination pagination={usersData?.pagination} onPageChange={setUsersPage} />
+            </>
+          )}
+        </div>
+      )}
+
+      {tab === 'audit' && (
+        <div className="space-y-4">
+          <Table
+            keyField="_id"
+            data={auditData?.items || []}
+            columns={[
+              {
+                key: 'action',
+                header: 'Action',
+                render: (row) => <Badge variant="primary">{row.action}</Badge>,
+              },
+              {
+                key: 'actor',
+                header: 'Actor',
+                render: (row) => row.actorId?.name || row.actorRole || 'System',
+              },
+              { key: 'resourceType', header: 'Resource' },
+              {
+                key: 'createdAt',
+                header: 'Timestamp',
+                render: (row) => new Date(row.createdAt).toLocaleString(),
+              },
+            ]}
+          />
+          <Pagination pagination={auditData?.pagination} onPageChange={setAuditPage} />
+        </div>
+      )}
+
+      <Modal
+        open={Boolean(moderateTarget)}
+        onClose={() => setModerateTarget(null)}
+        title={
+          moderateTarget?.action === 'approve' ? 'Approve Interview Story' : 'Reject Interview Story'
+        }
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            moderateMutation.mutate({
+              id: moderateTarget.exp.id,
+              action: moderateTarget.action,
+              reason: moderateReason,
+            });
+          }}
+          className="space-y-4"
+        >
+          <Input
+            label="Moderation note / reason"
+            value={moderateReason}
+            onChange={(e) => setModerateReason(e.target.value)}
+            placeholder="Recorded in audit log and sent to the author"
+          />
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setModerateTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              variant={moderateTarget?.action === 'reject' ? 'danger' : 'primary'}
+              loading={moderateMutation.isPending}
+            >
+              Confirm {moderateTarget?.action}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+}

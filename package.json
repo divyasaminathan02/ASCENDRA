@@ -1,0 +1,21 @@
+{
+  "name": "ascendra-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ASCENDRA — AI-powered placement preparation platform for college students. Rise ready.",
+  "scripts": {
+    "dev": "concurrently -n SERVER,CLIENT -c indigo,amber \"npm --prefix server run dev\" \"npm --prefix client run dev\"",
+    "build": "npm --prefix client run build",
+    "start": "npm --prefix server run start",
+    "seed": "npm --prefix server run seed",
+    "test": "npm --prefix server test",
+    "lint": "npm --prefix server run lint && npm --prefix client run lint",
+    "format": "prettier --write \"client/src/**/*.{js,jsx,css}\" \"server/src/**/*.js\" \"*.{json,md}\"",
+    "format:check": "prettier --check \"client/src/**/*.{js,jsx,css}\" \"server/src/**/*.js\"",
+    "install:all": "npm install && npm --prefix server install && npm --prefix client install"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "prettier": "^3.4.2"
+  }
+}

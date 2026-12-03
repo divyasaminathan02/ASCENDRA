@@ -1,0 +1,40 @@
+services:
+  - type: web
+    name: ascendra-api
+    runtime: node
+    plan: free
+    rootDir: server
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 10000
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash
+      - key: GEMINI_EMBEDDING_MODEL
+        value: gemini-embedding-001
+      - key: AI_REQUEST_TIMEOUT_MS
+        value: 25000
+      - key: AI_RATE_LIMIT_PER_MIN
+        value: 20
+      - key: MONGODB_URI
+        sync: false
+      - key: JWT_ACCESS_SECRET
+        sync: false
+      - key: JWT_REFRESH_SECRET
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: CLIENT_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: USE_ATLAS_VECTOR_SEARCH
+        value: "false"
+      - key: MONGODB_VECTOR_INDEX
+        value: ascendra_kb_vector_index

@@ -1,0 +1,31 @@
+node_modules/
+dist/
+build/
+coverage/
+playwright-report/
+test-results/
+uploads/
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+
+# Environment files & secrets (never commit real secrets)
+.env
+.env.*
+!.env.example
+client/.env
+client/.env.*
+!client/.env.example
+server/.env
+server/.env.*
+!server/.env.example
+
+# Keys & certificates
+*.pem
+*.key
+*.crt
+*.p12
+
+# Generated MediaPipe WASM runtime copied from node_modules on prebuild/predev
+client/public/mediapipe/wasm/

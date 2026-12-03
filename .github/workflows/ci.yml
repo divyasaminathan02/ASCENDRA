@@ -1,0 +1,51 @@
+name: ASCENDRA CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    name: Lint, Test, and Build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install dependencies
+        run: |
+          npm --prefix server ci
+          npm --prefix client ci
+
+      - name: Lint server & client
+        run: |
+          npm --prefix server run lint
+          npm --prefix client run lint
+
+      - name: Validate server configuration & health module
+        run: node -e "import('./server/src/app.js').then(() => console.log('Server app module valid'))"
+
+      - name: Run server unit & API tests
+        env:
+          NODE_ENV: test
+          JWT_ACCESS_SECRET: ci-test-access-secret-minimum-32-characters
+          JWT_REFRESH_SECRET: ci-test-refresh-secret-minimum-32-characters
+        run: npm --prefix server test
+
+      - name: Run client Vitest & RTL tests
+        run: npm --prefix client test
+
+      - name: Build client production bundle
+        env:
+          VITE_API_URL: https://example-api.onrender.com/api
+          VITE_APP_NAME: ASCENDRA
+          VITE_APP_TAGLINE: Rise ready.
+        run: npm --prefix client run build
