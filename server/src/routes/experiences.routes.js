@@ -4,6 +4,7 @@ import { requireAuth, requireRole, scopeCollege } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 import { Company, InterviewExperience, Notification } from '../models/index.js';
 import { Errors } from '../utils/AppError.js';
+import { escapeRegex } from '../utils/regex.js';
 import { buildPaginationMeta, parsePagination } from '../utils/pagination.js';
 import { recordAudit } from '../utils/audit.js';
 import {
@@ -74,19 +75,20 @@ router.get('/', async (req, res, next) => {
       filter.bookmarks = req.user._id;
     }
     if (company && company !== 'all') {
-      filter.companyName = { $regex: company, $options: 'i' };
+      filter.companyName = { $regex: escapeRegex(company), $options: 'i' };
     }
     if (role && role !== 'all') {
-      filter.role = { $regex: role, $options: 'i' };
+      filter.role = { $regex: escapeRegex(role), $options: 'i' };
     }
     if (year && year !== 'all') {
       filter.year = Number(year);
     }
     if (search) {
+      const safeSearch = escapeRegex(search);
       const searchCond = [
-        { companyName: { $regex: search, $options: 'i' } },
-        { role: { $regex: search, $options: 'i' } },
-        { tips: { $regex: search, $options: 'i' } },
+        { companyName: { $regex: safeSearch, $options: 'i' } },
+        { role: { $regex: safeSearch, $options: 'i' } },
+        { tips: { $regex: safeSearch, $options: 'i' } },
       ];
       if (filter.$or) {
         filter.$and = [{ $or: filter.$or }, { $or: searchCond }];
@@ -172,7 +174,7 @@ router.post('/', validate({ body: createExperienceSchema }), async (req, res, ne
     if (!companyId) {
       const matchedCompany = await Company.findOne({
         ...req.collegeFilter,
-        name: { $regex: `^${req.body.companyName}$`, $options: 'i' },
+        name: { $regex: `^${escapeRegex(req.body.companyName)}$`, $options: 'i' },
       }).select('_id');
       companyId = matchedCompany?._id;
     }

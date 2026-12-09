@@ -9,6 +9,7 @@ import {
   sanitizeVisualMetrics,
 } from '../src/services/ai/liveInterview.service.js';
 import { transcribeAudioBuffer } from '../src/services/ai/geminiClient.js';
+import { env } from '../src/config/env.js';
 
 test('computeLiveRubricScore scores project interview types using project-specific criteria', () => {
   const score = computeLiveRubricScore({
@@ -61,14 +62,20 @@ test('aggregateSessionCommunication calculates WPM, filler %, repeated words, an
 });
 
 test('transcribeAudioBuffer reports unconfigured status cleanly when GEMINI_API_KEY is absent', async () => {
-  const result = await transcribeAudioBuffer({
-    audioBuffer: Buffer.from('mock-audio'),
-    mimeType: 'audio/webm',
-    userId: 'unit-test-audio-user',
-  });
-  assert.equal(result.configured, false);
-  assert.equal(result.transcript, '');
-  assert.match(result.message, /GEMINI_API_KEY/i);
+  const prevKey = env.GEMINI_API_KEY;
+  env.GEMINI_API_KEY = '';
+  try {
+    const result = await transcribeAudioBuffer({
+      audioBuffer: Buffer.from('mock-audio'),
+      mimeType: 'audio/webm',
+      userId: 'unit-test-audio-user',
+    });
+    assert.equal(result.configured, false);
+    assert.equal(result.transcript, '');
+    assert.match(result.message, /GEMINI_API_KEY/i);
+  } finally {
+    env.GEMINI_API_KEY = prevKey;
+  }
 });
 
 test('sanitizeVisualMetrics refuses tracking when vision consent is false and keeps neutral framing when consented', () => {

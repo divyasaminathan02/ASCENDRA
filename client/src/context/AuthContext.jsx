@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { api, setAccessToken, setOnUnauthorized } from '@/api/client';
 import { useTheme } from './ThemeContext';
 
@@ -20,10 +21,12 @@ export function AuthProvider({ children }) {
     [setTheme]
   );
 
+  const queryClient = useQueryClient();
   const clearSession = useCallback(() => {
     setAccessToken(null);
     setUser(null);
-  }, []);
+    queryClient.clear();
+  }, [queryClient]);
 
   useEffect(() => {
     setOnUnauthorized(clearSession);

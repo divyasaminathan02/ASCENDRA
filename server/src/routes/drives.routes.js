@@ -4,6 +4,7 @@ import { requireAuth, requireRole, scopeCollege } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 import { Application, Company, Notification, PlacementDrive } from '../models/index.js';
 import { Errors } from '../utils/AppError.js';
+import { escapeRegex } from '../utils/regex.js';
 import { buildPaginationMeta, parsePagination } from '../utils/pagination.js';
 
 const router = express.Router();
@@ -30,9 +31,10 @@ router.get('/', async (req, res, next) => {
       query.status = status;
     }
     if (search) {
+      const safeSearch = escapeRegex(search);
       query.$or = [
-        { title: { $regex: search, $options: 'i' } },
-        { role: { $regex: search, $options: 'i' } },
+        { title: { $regex: safeSearch, $options: 'i' } },
+        { role: { $regex: safeSearch, $options: 'i' } },
       ];
     }
 

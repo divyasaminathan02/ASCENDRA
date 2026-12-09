@@ -4,6 +4,7 @@ import { requireAuth, scopeCollege } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 import { Application, Company, Notification, PlacementDrive } from '../models/index.js';
 import { Errors } from '../utils/AppError.js';
+import { escapeRegex } from '../utils/regex.js';
 import { buildPaginationMeta, parsePagination } from '../utils/pagination.js';
 import {
   computeApplicationFunnel,
@@ -77,9 +78,10 @@ router.get('/', async (req, res, next) => {
       filter.status = status;
     }
     if (search) {
+      const safeSearch = escapeRegex(search);
       filter.$or = [
-        { companyName: { $regex: search, $options: 'i' } },
-        { role: { $regex: search, $options: 'i' } },
+        { companyName: { $regex: safeSearch, $options: 'i' } },
+        { role: { $regex: safeSearch, $options: 'i' } },
       ];
     }
 
@@ -127,7 +129,7 @@ router.post('/', validate({ body: createApplicationSchema }), async (req, res, n
     if (!companyId) {
       const comp = await Company.findOne({
         ...req.collegeFilter,
-        name: { $regex: `^${req.body.companyName}$`, $options: 'i' },
+        name: { $regex: `^${escapeRegex(req.body.companyName)}$`, $options: 'i' },
       }).select('_id');
       companyId = comp?._id;
     }

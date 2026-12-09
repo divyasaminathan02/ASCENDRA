@@ -424,6 +424,23 @@ export async function transcribeAudioBuffer({ audioBuffer, mimeType = 'audio/web
       configured: true,
       message: 'Transcribed via configured Gemini model.',
     };
+  } catch (err) {
+    logger.warn({ errorCode: err.code || err.name }, 'Gemini audio transcription request failed');
+    await logUsage({
+      collegeId,
+      userId,
+      serviceName: 'live_audio_transcribe',
+      model,
+      latencyMs: Date.now() - startedAt,
+      status: 'error',
+      usedFallback: true,
+      errorCode: err.code || err.name || 'TRANSCRIBE_FAILED',
+    });
+    return {
+      transcript: '',
+      configured: true,
+      message: 'Could not transcribe audio clip right now. Please type or edit your answer below.',
+    };
   } finally {
     clearTimeout(timer);
   }

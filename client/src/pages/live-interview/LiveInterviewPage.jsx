@@ -723,6 +723,9 @@ export function LiveInterviewPage({ initialView = 'setup' }) {
         notify('success', 'Interview resumed');
       }
     },
+    onError: (err) => {
+      notify('error', 'Could not update session status', err?.response?.data?.error?.message || 'Please retry.');
+    },
   });
 
   const toggleAudioClipFallback = async () => {
@@ -834,7 +837,9 @@ export function LiveInterviewPage({ initialView = 'setup' }) {
     mutationFn: async (sessionId) => (await api.post(`/live-interviews/${sessionId}/tasks/sync`)).data.data,
     onSuccess: (res) => {
       notify('success', `Added ${res.createdTasks?.length || 0} tasks to Study Planner!`);
+      queryClient.invalidateQueries({ queryKey: ['planner-plans'] });
       queryClient.invalidateQueries({ queryKey: ['planner-tasks'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
     },
     onError: (err) => notify('error', 'Failed to add tasks', err?.response?.data?.error?.message),
   });

@@ -14,6 +14,7 @@ import {
   User,
 } from '../models/index.js';
 import { Errors } from '../utils/AppError.js';
+import { escapeRegex } from '../utils/regex.js';
 import { buildPaginationMeta, parsePagination } from '../utils/pagination.js';
 import { recordAudit } from '../utils/audit.js';
 import { getTaxonomyCatalog } from '../services/ai/skillTaxonomy.service.js';
@@ -508,9 +509,10 @@ router.get('/rag/kb', requireRole('admin', 'superadmin'), async (req, res, next)
       filter.sourceType = req.query.sourceType;
     }
     if (req.query.search) {
+      const safeSearch = escapeRegex(req.query.search);
       filter.$or = [
-        { sourceTitle: { $regex: req.query.search, $options: 'i' } },
-        { companyName: { $regex: req.query.search, $options: 'i' } },
+        { sourceTitle: { $regex: safeSearch, $options: 'i' } },
+        { companyName: { $regex: safeSearch, $options: 'i' } },
       ];
     }
 

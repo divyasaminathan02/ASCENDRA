@@ -52,6 +52,7 @@ export function SuperadminCollegesPage() {
       queryClient.invalidateQueries({ queryKey: ['superadmin-colleges'] });
       toast({ title: 'College status updated', type: 'success' });
     },
+    onError: (err) => toast({ title: 'Error', description: getApiErrorMessage(err), type: 'error' }),
   });
 
   const createAdminMutation = useMutation({
@@ -59,6 +60,7 @@ export function SuperadminCollegesPage() {
     onSuccess: () => {
       setAdminModalOpen(false);
       setAdminForm({ collegeId: '', name: '', email: '', password: '' });
+      queryClient.invalidateQueries({ queryKey: ['superadmin-colleges'] });
       toast({ title: 'Placement Officer added', type: 'success' });
     },
     onError: (err) => toast({ title: 'Error', description: getApiErrorMessage(err), type: 'error' }),

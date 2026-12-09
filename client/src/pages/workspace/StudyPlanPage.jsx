@@ -103,11 +103,16 @@ export function StudyPlanPage() {
       queryClient.invalidateQueries({ queryKey: ['planner-plans'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
     },
+    onError: (err) => toast({ title: 'Failed to update task', description: getApiErrorMessage(err), type: 'error' }),
   });
 
   const deleteTaskMutation = useMutation({
     mutationFn: (id) => api.delete(`/planner/tasks/${id}`),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['planner-plans'] }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['planner-plans'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+    },
+    onError: (err) => toast({ title: 'Failed to delete task', description: getApiErrorMessage(err), type: 'error' }),
   });
 
   const toggleDsaMutation = useMutation({
@@ -116,6 +121,7 @@ export function StudyPlanPage() {
       queryClient.invalidateQueries({ queryKey: ['planner-dsa'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
     },
+    onError: (err) => toast({ title: 'Failed to update DSA progress', description: getApiErrorMessage(err), type: 'error' }),
   });
 
   const plans = plannerData?.plans || [];

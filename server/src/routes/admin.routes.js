@@ -167,9 +167,10 @@ router.get('/users', async (req, res, next) => {
     const filter = { ...req.collegeFilter };
     if (role && role !== 'all') filter.role = role;
     if (search) {
+      const escaped = String(search).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       filter.$or = [
-        { name: { $regex: search, $options: 'i' } },
-        { email: { $regex: search, $options: 'i' } },
+        { name: { $regex: escaped, $options: 'i' } },
+        { email: { $regex: escaped, $options: 'i' } },
       ];
     }
 
@@ -433,7 +434,12 @@ router.get('/questions', async (req, res, next) => {
     const { page, limit, skip } = parsePagination(req.query, 12, 50);
     const filter = { ...req.collegeFilter };
     if (req.query.category && req.query.category !== 'all') filter.category = req.query.category;
-    if (req.query.search) filter.title = { $regex: req.query.search, $options: 'i' };
+    if (req.query.search) {
+      filter.title = {
+        $regex: String(req.query.search).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
+        $options: 'i',
+      };
+    }
 
     const [items, total] = await Promise.all([
       Question.find(filter)
@@ -601,7 +607,10 @@ router.get('/audit-logs', async (req, res, next) => {
     const { page, limit, skip } = parsePagination(req.query, 15, 50);
     const filter = { ...req.collegeFilter };
     if (req.query.action) {
-      filter.action = { $regex: req.query.action, $options: 'i' };
+      filter.action = {
+        $regex: String(req.query.action).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
+        $options: 'i',
+      };
     }
 
     const [logs, total] = await Promise.all([

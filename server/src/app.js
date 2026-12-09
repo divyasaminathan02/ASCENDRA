@@ -9,6 +9,8 @@ import { env } from './config/env.js';
 import { logger } from './utils/logger.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { requireAuth, scopeCollege } from './middleware/auth.js';
+import { AppError } from './utils/AppError.js';
+import { escapeRegex } from './utils/regex.js';
 import { InterviewExperience, PlacementDrive } from './models/index.js';
 import authRoutes from './routes/auth.routes.js';
 import profileRoutes from './routes/profile.routes.js';
@@ -41,7 +43,7 @@ export function createApp() {
         if (!origin || env.corsOriginList.includes(origin)) {
           return callback(null, true);
         }
-        return callback(new Error(`Origin ${origin} is not allowed by CORS`));
+        return callback(new AppError(`Origin ${origin} is not allowed by CORS`, 403, 'CORS_NOT_ALLOWED'));
       },
       credentials: true,
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
@@ -103,7 +105,7 @@ export function createApp() {
       if (!q) {
         return res.json({ success: true, data: { drives: [], experiences: [] } });
       }
-      const regex = { $regex: q, $options: 'i' };
+      const regex = { $regex: escapeRegex(q), $options: 'i' };
       const [drives, experiences] = await Promise.all([
         PlacementDrive.find({
           ...req.collegeFilter,

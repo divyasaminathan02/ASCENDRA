@@ -74,6 +74,7 @@ export function KnowledgeBasePage() {
       queryClient.invalidateQueries({ queryKey: ['admin-kb'] });
       toast({ title: 'Chunk removed', type: 'info' });
     },
+    onError: (err) => toast({ title: 'Failed', description: getApiErrorMessage(err), type: 'error' }),
   });
 
   const items = data?.items || [];

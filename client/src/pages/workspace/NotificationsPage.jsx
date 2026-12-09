@@ -38,6 +38,12 @@ export function NotificationsPage() {
       queryClient.invalidateQueries({ queryKey: ['notifications'] });
       queryClient.invalidateQueries({ queryKey: ['notifications-page'] });
     },
+    onError: (err) =>
+      toast({
+        title: 'Could not mark notification as read',
+        description: err?.response?.data?.error?.message || 'Please try again.',
+        type: 'error',
+      }),
   });
 
   const markAllMutation = useMutation({
@@ -47,6 +53,12 @@ export function NotificationsPage() {
       queryClient.invalidateQueries({ queryKey: ['notifications-page'] });
       toast({ title: 'All caught up!', type: 'success' });
     },
+    onError: (err) =>
+      toast({
+        title: 'Could not mark all notifications as read',
+        description: err?.response?.data?.error?.message || 'Please try again.',
+        type: 'error',
+      }),
   });
 
   const notifications = data?.notifications || [];

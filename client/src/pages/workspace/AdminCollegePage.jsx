@@ -170,8 +170,10 @@ export function AdminCollegePage() {
     mutationFn: (id) => api.delete(`/admin/companies/${id}`),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['admin-companies-list'] });
+      queryClient.invalidateQueries({ queryKey: ['companies'] });
       toast({ title: 'Company removed', type: 'info' });
     },
+    onError: (err) => toast({ title: 'Failed', description: getApiErrorMessage(err), type: 'error' }),
   });
 
   const createQuestionMutation = useMutation({
@@ -194,6 +196,7 @@ export function AdminCollegePage() {
   const deleteQuestionMutation = useMutation({
     mutationFn: (id) => api.delete(`/admin/questions/${id}`),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['admin-questions'] }),
+    onError: (err) => toast({ title: 'Failed', description: getApiErrorMessage(err), type: 'error' }),
   });
 
   const csvImportMutation = useMutation({

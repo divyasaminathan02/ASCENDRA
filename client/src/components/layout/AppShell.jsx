@@ -92,6 +92,7 @@ export function AppShell() {
   const markAllReadMutation = useMutation({
     mutationFn: () => api.post('/notifications/read-all'),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['notifications'] }),
+    onError: () => {},
   });
 
   const visibleNav = NAV_ITEMS.filter((item) => item.roles.includes(user?.role));

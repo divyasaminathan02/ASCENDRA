@@ -8,6 +8,7 @@ import {
   Round,
 } from '../models/index.js';
 import { Errors } from '../utils/AppError.js';
+import { escapeRegex } from '../utils/regex.js';
 import { buildPaginationMeta, parsePagination } from '../utils/pagination.js';
 import { serializeExperience } from '../services/experiences.service.js';
 
@@ -90,14 +91,15 @@ router.get('/', async (req, res, next) => {
 
     const filter = { ...req.collegeFilter };
     if (search) {
+      const safeSearch = escapeRegex(search);
       filter.$or = [
-        { name: { $regex: search, $options: 'i' } },
-        { industry: { $regex: search, $options: 'i' } },
-        { rolesOffered: { $regex: search, $options: 'i' } },
+        { name: { $regex: safeSearch, $options: 'i' } },
+        { industry: { $regex: safeSearch, $options: 'i' } },
+        { rolesOffered: { $regex: safeSearch, $options: 'i' } },
       ];
     }
     if (role && role !== 'all') {
-      filter.rolesOffered = { $regex: role, $options: 'i' };
+      filter.rolesOffered = { $regex: escapeRegex(role), $options: 'i' };
     }
     if (visitingStatus && visitingStatus !== 'all') {
       filter.visitingStatus = visitingStatus;

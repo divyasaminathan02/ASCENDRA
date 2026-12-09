@@ -56,7 +56,7 @@ test('Helmet security headers and CORS allow-list enforce protections', async ()
   const resBlocked = await request(app)
     .get('/api/health')
     .set('Origin', 'https://untrusted-evil-origin.example');
-  assert.equal(resBlocked.status, 500);
+  assert.equal(resBlocked.status, 403);
 });
 
 test('Invalid, malformed, and missing JWT tokens are rejected with 401 across protected APIs', async () => {

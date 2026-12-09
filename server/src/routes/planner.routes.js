@@ -12,6 +12,7 @@ import {
   User,
 } from '../models/index.js';
 import { Errors } from '../utils/AppError.js';
+import { escapeRegex } from '../utils/regex.js';
 import { buildPaginationMeta, parsePagination } from '../utils/pagination.js';
 import { computeDsaSummary, computeStudyPlanProgress } from '../services/planner.service.js';
 
@@ -86,7 +87,7 @@ router.get('/plans', async (req, res, next) => {
     if (status && status !== 'all') taskFilter.status = status;
     if (priority && priority !== 'all') taskFilter.priority = priority;
     if (studyPlanId && studyPlanId !== 'all') taskFilter.studyPlanId = studyPlanId;
-    if (search) taskFilter.title = { $regex: search, $options: 'i' };
+    if (search) taskFilter.title = { $regex: escapeRegex(search), $options: 'i' };
 
     const [plans, tasks, totalTasks, allTasks] = await Promise.all([
       StudyPlan.find({ ...req.collegeFilter, userId: req.user._id })

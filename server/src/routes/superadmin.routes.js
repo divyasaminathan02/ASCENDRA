@@ -20,6 +20,10 @@ const createCollegeSchema = z.object({
   domain: z.string().trim().toLowerCase().optional().default(''),
 });
 
+const toggleCollegeSchema = z.object({
+  isActive: z.boolean(),
+});
+
 const createAdminSchema = z.object({
   collegeId: z.string().trim().min(1),
   name: z.string().trim().min(2).max(120),
@@ -81,11 +85,11 @@ router.post('/colleges', validate({ body: createCollegeSchema }), async (req, re
   }
 });
 
-router.patch('/colleges/:id', async (req, res, next) => {
+router.patch('/colleges/:id', validate({ body: toggleCollegeSchema }), async (req, res, next) => {
   try {
     const college = await College.findByIdAndUpdate(
       req.params.id,
-      { $set: { isActive: Boolean(req.body.isActive) } },
+      { $set: { isActive: req.body.isActive } },
       { new: true }
     );
     if (!college) throw Errors.notFound('College not found.');

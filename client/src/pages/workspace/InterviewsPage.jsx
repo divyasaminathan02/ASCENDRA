@@ -129,6 +129,13 @@ export function InterviewsPage() {
       queryClient.invalidateQueries({ queryKey: ['ai-interviews'] });
       toast({ title: 'Interview report generated', type: 'success' });
     },
+    onError: (err) => {
+      toast({
+        title: 'Failed to finalize interview',
+        description: err?.response?.data?.error?.message || 'Please try again.',
+        type: 'error',
+      });
+    },
   });
 
   const interviews = historyData?.items || [];

@@ -156,6 +156,7 @@ export function DrivesPage() {
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       toast({ title: 'Application removed', type: 'info' });
     },
+    onError: (err) => toast({ title: 'Remove failed', description: getApiErrorMessage(err), type: 'error' }),
   });
 
   const handleExportCsv = async () => {

@@ -121,11 +121,13 @@ export function ExperiencesPage() {
   const upvoteMutation = useMutation({
     mutationFn: (id) => api.post(`/experiences/${id}/upvote`),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['experiences'] }),
+    onError: (err) => toast({ title: 'Action failed', description: getApiErrorMessage(err), type: 'error' }),
   });
 
   const bookmarkMutation = useMutation({
     mutationFn: (id) => api.post(`/experiences/${id}/bookmark`),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['experiences'] }),
+    onError: (err) => toast({ title: 'Action failed', description: getApiErrorMessage(err), type: 'error' }),
   });
 
   const commentMutation = useMutation({
