@@ -12,6 +12,21 @@ export default defineConfig({
       '@': path.resolve(__dirname, './src'),
     },
   },
+  build: {
+    chunkSizeWarningLimit: 750,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          'vendor-react': ['react', 'react-dom', 'react-router-dom'],
+          'vendor-query': ['@tanstack/react-query', 'axios'],
+          'vendor-charts': ['recharts'],
+          'vendor-motion': ['framer-motion', 'motion'],
+          'vendor-pdf': ['jspdf'],
+          'vendor-vision': ['@mediapipe/tasks-vision'],
+        },
+      },
+    },
+  },
   server: {
     host: true,
     port: 5173,

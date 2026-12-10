@@ -21,7 +21,11 @@ const envSchema = z.object({
 
   // Google Gemini & RAG Configuration
   GEMINI_API_KEY: z.string().optional().default(''),
-  GEMINI_MODEL: z.string().min(1).default('gemini-2.5-flash'),
+  GEMINI_MODEL: z.string().min(1).default('gemini-3.5-flash-lite'),
+  GEMINI_FALLBACK_MODELS: z
+    .string()
+    .optional()
+    .default('gemini-flash-lite-latest,gemini-3-flash-preview'),
   GEMINI_EMBEDDING_MODEL: z.string().min(1).default('gemini-embedding-001'),
   AI_REQUEST_TIMEOUT_MS: z.coerce.number().int().positive().default(25000),
   AI_RATE_LIMIT_PER_MIN: z.coerce.number().int().positive().default(20),
@@ -49,6 +53,10 @@ if (
 
 export const env = {
   ...parsed.data,
+  fallbackModelList: String(parsed.data.GEMINI_FALLBACK_MODELS || '')
+    .split(',')
+    .map((m) => m.trim())
+    .filter(Boolean),
   corsOriginList: parsed.data.CORS_ORIGINS.split(',')
     .map((origin) => origin.trim())
     .filter(Boolean),

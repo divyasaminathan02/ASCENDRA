@@ -528,7 +528,9 @@ export function LiveInterviewPage({ initialView = 'setup' }) {
         };
       }
       if (activeSession?._id) {
-        api.patch(`/live-interviews/${activeSession._id}/status`, { screenShareUsed: true }).catch(() => {});
+        api.patch(`/live-interviews/${activeSession._id}/status`, { screenShareUsed: true }).catch(() => {
+          setRoomNotice('Screen share started locally (server status sync pending).');
+        });
       }
     } catch (err) {
       setRoomNotice(
@@ -550,13 +552,21 @@ export function LiveInterviewPage({ initialView = 'setup' }) {
     }
 
     if (recordingState === 'recording') {
-      mediaRecorderRef.current?.pause();
-      setRecordingState('paused');
+      try {
+        mediaRecorderRef.current?.pause();
+        setRecordingState('paused');
+      } catch {
+        notify('error', 'Could not pause local recording.');
+      }
       return;
     }
     if (recordingState === 'paused') {
-      mediaRecorderRef.current?.resume();
-      setRecordingState('recording');
+      try {
+        mediaRecorderRef.current?.resume();
+        setRecordingState('recording');
+      } catch {
+        notify('error', 'Could not resume local recording.');
+      }
       return;
     }
 
@@ -587,7 +597,12 @@ export function LiveInterviewPage({ initialView = 'setup' }) {
         setLocalRecordingUrl(null);
       }
 
-      const recorder = new MediaRecorder(combined);
+      const preferredMime = ['video/webm;codecs=vp8,opus', 'video/webm'].find(
+        (m) => typeof MediaRecorder.isTypeSupported === 'function' && MediaRecorder.isTypeSupported(m)
+      );
+      const recorder = preferredMime
+        ? new MediaRecorder(combined, { mimeType: preferredMime })
+        : new MediaRecorder(combined);
       recorder.ondataavailable = (e) => {
         if (e.data && e.data.size > 0) recordedChunksRef.current.push(e.data);
       };

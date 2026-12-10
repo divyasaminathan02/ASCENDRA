@@ -247,7 +247,9 @@ export function DashboardPage() {
                   </div>
                   <h3 className="font-bold text-sm">{comp.name}</h3>
                   <p className="text-xs font-semibold text-indigo-600 dark:text-indigo-400">
-                    {comp.averagePackageLpa} LPA
+                    {comp.averagePackageLpa > 0
+                      ? `${comp.averagePackageLpa} LPA`
+                      : comp.primaryCategory || comp.industry || 'Skill match'}
                   </p>
                   {comp.missingSkills?.length > 0 && (
                     <p className="text-[11px] text-slate-500">

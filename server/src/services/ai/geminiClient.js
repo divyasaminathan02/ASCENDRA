@@ -130,12 +130,14 @@ async function callGeminiRest({ model, systemPrompt, userPrompt, temperature = 0
 
     if (!response.ok) {
       const errBody = await response.text();
-      throw new AppError(
+      const err = new AppError(
         `Gemini API returned HTTP ${response.status}`,
         502,
         'GEMINI_UPSTREAM_ERROR',
         errBody.slice(0, 300)
       );
+      err.httpStatus = response.status;
+      throw err;
     }
 
     const payload = await response.json();
@@ -183,64 +185,82 @@ export async function generateStructuredJson({
     return { data: fallbackData, aiMode: 'fallback', model: 'deterministic-fallback', usage: null };
   }
 
+  const candidateModels = Array.from(
+    new Set([model, ...(env.fallbackModelList || [])].filter(Boolean))
+  );
+
   let currentPrompt = userPrompt;
   let lastError = null;
   let totalPromptTokens = 0;
   let totalCompletionTokens = 0;
   let totalTokens = 0;
 
-  for (let attempt = 0; attempt <= maxRetries; attempt++) {
-    try {
-      const result = await fetchImpl({
-        model,
-        systemPrompt,
-        userPrompt: currentPrompt,
-        temperature,
-        timeoutMs: env.AI_REQUEST_TIMEOUT_MS,
-      });
+  for (const activeModel of candidateModels) {
+    currentPrompt = userPrompt;
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      try {
+        const result = await fetchImpl({
+          model: activeModel,
+          systemPrompt,
+          userPrompt: currentPrompt,
+          temperature,
+          timeoutMs: env.AI_REQUEST_TIMEOUT_MS,
+        });
 
-      totalPromptTokens += result.promptTokens || 0;
-      totalCompletionTokens += result.completionTokens || 0;
-      totalTokens += result.totalTokens || 0;
+        totalPromptTokens += result.promptTokens || 0;
+        totalCompletionTokens += result.completionTokens || 0;
+        totalTokens += result.totalTokens || 0;
 
-      const parsedJson = JSON.parse(stripJsonFences(result.rawText));
-      const validated = schema.parse(parsedJson);
+        const parsedJson = JSON.parse(stripJsonFences(result.rawText));
+        const validated = schema.parse(parsedJson);
 
-      await logUsage({
-        collegeId,
-        userId,
-        serviceName,
-        model,
-        promptTokens: totalPromptTokens,
-        completionTokens: totalCompletionTokens,
-        totalTokens,
-        latencyMs: Date.now() - startedAt,
-        status: 'success',
-        usedFallback: false,
-      });
-
-      logger.info(
-        { serviceName, model, attempt, totalTokens, latencyMs: Date.now() - startedAt },
-        'Gemini structured generation completed'
-      );
-
-      return {
-        data: validated,
-        aiMode: 'gemini',
-        model,
-        usage: {
+        await logUsage({
+          collegeId,
+          userId,
+          serviceName,
+          model: activeModel,
           promptTokens: totalPromptTokens,
           completionTokens: totalCompletionTokens,
           totalTokens,
-        },
-      };
-    } catch (err) {
-      lastError = err;
-      logger.warn(
-        { serviceName, attempt, errorCode: err.code || err.name },
-        'Gemini attempt failed or returned invalid structured output'
-      );
-      currentPrompt = `${userPrompt}\n\nREPAIR INSTRUCTION: Your previous response failed JSON/schema validation (${err.message}). Return ONLY valid JSON matching the exact requested keys and types.`;
+          latencyMs: Date.now() - startedAt,
+          status: 'success',
+          usedFallback: false,
+        });
+
+        logger.info(
+          { serviceName, model: activeModel, attempt, totalTokens, latencyMs: Date.now() - startedAt },
+          'Gemini structured generation completed'
+        );
+
+        return {
+          data: validated,
+          aiMode: 'gemini',
+          model: activeModel,
+          usage: {
+            promptTokens: totalPromptTokens,
+            completionTokens: totalCompletionTokens,
+            totalTokens,
+          },
+        };
+      } catch (err) {
+        lastError = err;
+        logger.warn(
+          { serviceName, model: activeModel, attempt, httpStatus: err.httpStatus, errorCode: err.code || err.name },
+          'Gemini attempt failed or returned invalid structured output'
+        );
+        // Move immediately to next candidate model on 404/503 or stop retries on network/auth errors
+        if (err.httpStatus === 404 || err.httpStatus === 503 || err.httpStatus === 429) {
+          break;
+        }
+        if (err.name === 'TypeError' || err.httpStatus === 401 || err.httpStatus === 403) {
+          break;
+        }
+        currentPrompt = `${userPrompt}\n\nREPAIR INSTRUCTION: Your previous response failed JSON/schema validation (${err.message}). Return ONLY valid JSON matching the exact requested keys and types.`;
+      }
+    }
+    // If offline or unauthorized, do not spin through every fallback model
+    if (lastError?.name === 'TypeError' || lastError?.httpStatus === 401 || lastError?.httpStatus === 403) {
+      break;
     }
   }
 

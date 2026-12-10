@@ -73,6 +73,25 @@ export function ResumePage() {
     enabled: Boolean(compareLeft && compareRight && compareLeft !== compareRight),
   });
 
+  const handleSelectFile = (selected) => {
+    if (!selected) {
+      setFile(null);
+      return;
+    }
+    const isPdf = selected.type === 'application/pdf' || selected.name?.toLowerCase().endsWith('.pdf');
+    if (!isPdf) {
+      toast({ title: 'Unsupported file type', description: 'Please upload a PDF resume (.pdf).', type: 'error' });
+      setFile(null);
+      return;
+    }
+    if (selected.size > 5 * 1024 * 1024) {
+      toast({ title: 'File too large', description: 'Maximum allowed resume size is 5 MB.', type: 'error' });
+      setFile(null);
+      return;
+    }
+    setFile(selected);
+  };
+
   const analyzeMutation = useMutation({
     mutationFn: async () => {
       const formData = new FormData();
@@ -186,8 +205,8 @@ export function ResumePage() {
                     <input
                       id="resume-pdf"
                       type="file"
-                      accept="application/pdf"
-                      onChange={(e) => setFile(e.target.files?.[0] || null)}
+                      accept="application/pdf,.pdf"
+                      onChange={(e) => handleSelectFile(e.target.files?.[0] || null)}
                       className="block w-full text-xs text-slate-600 dark:text-slate-300 file:mr-3 file:rounded-xl file:border-0 file:bg-indigo-50 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-indigo-700 hover:file:bg-indigo-100"
                     />
                   </div>

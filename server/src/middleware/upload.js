@@ -35,6 +35,13 @@ export const audioUpload = multer({
 
 export async function extractPdfText(buffer) {
   try {
+    if (!buffer || buffer.length < 5 || Buffer.from(buffer).subarray(0, 5).toString('ascii') !== '%PDF-') {
+      throw Errors.badRequest(
+        'Invalid PDF header. Please upload a genuine PDF resume document.',
+        null,
+        'INVALID_PDF'
+      );
+    }
     // Copy into an isolated zero-offset Uint8Array so pooled Node Buffers parse reliably
     const data = await pdfParse(new Uint8Array(buffer));
     const cleaned = (data.text || '').replace(/\s+/g, ' ').trim();
@@ -47,7 +54,7 @@ export async function extractPdfText(buffer) {
     }
     return cleaned;
   } catch (err) {
-    if (err.code === 'EMPTY_PDF_TEXT') throw err;
+    if (err.code === 'EMPTY_PDF_TEXT' || err.code === 'INVALID_PDF') throw err;
     throw Errors.badRequest(
       'Could not parse this PDF file. Please upload a valid, non-corrupted PDF resume.',
       err.message,
