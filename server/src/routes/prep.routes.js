@@ -89,7 +89,10 @@ router.get('/dashboard', async (req, res, next) => {
         .sort({ createdAt: -1 })
         .limit(5)
         .lean(),
-      Company.find({ ...req.collegeFilter }).lean(),
+      Company.find({ $or: [{ ...req.collegeFilter }, { isGlobalCatalog: true }] })
+        .sort({ isSample: 1, name: 1 })
+        .limit(80)
+        .lean(),
       Question.find({ ...req.collegeFilter, dsaTopic: { $ne: '' } }).lean(),
       Notification.find({ ...req.collegeFilter, userId: req.user._id })
         .sort({ createdAt: -1 })

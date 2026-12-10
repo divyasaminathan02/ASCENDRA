@@ -53,6 +53,27 @@ export function AdminCollegePage() {
   const [modStatus, setModStatus] = useState('pending');
   const [auditPage, setAuditPage] = useState(1);
   const [qPage, setQPage] = useState(1);
+  const [recordPage, setRecordPage] = useState(1);
+  const [companyPickerSearch, setCompanyPickerSearch] = useState('');
+  const [recordForm, setRecordForm] = useState({
+    companyId: '',
+    recruitmentYear: '2025',
+    academicYear: '2024-2025',
+    branchesText: '',
+    studentsEligible: '',
+    studentsAppeared: '',
+    studentsSelected: '',
+    offersIssued: '',
+    minCgpa: '',
+    backlogPolicy: '',
+    roleTitle: '',
+    minCtc: '',
+    maxCtc: '',
+    roundsText: 'Online Assessment | Technical Interview | HR Interview',
+    sourceName: '',
+    sourceUrl: '',
+    verificationStatus: 'VERIFIED',
+  });
 
   const [companyForm, setCompanyForm] = useState({
     name: '',
@@ -106,9 +127,25 @@ export function AdminCollegePage() {
   });
 
   const { data: companiesData } = useQuery({
-    queryKey: ['admin-companies-list'],
+    queryKey: ['admin-companies-list', companyPickerSearch],
     queryFn: async () => {
-      const { data } = await api.get('/companies', { params: { limit: 30 } });
+      const { data } = await api.get('/companies', {
+        params: {
+          limit: 50,
+          search: companyPickerSearch || undefined,
+          sort: 'colleges_desc',
+        },
+      });
+      return data.data;
+    },
+  });
+
+  const { data: placementRecordsData, isLoading: loadingRecords } = useQuery({
+    queryKey: ['admin-placement-records', recordPage],
+    queryFn: async () => {
+      const { data } = await api.get('/admin/placement-records', {
+        params: { page: recordPage, limit: 10 },
+      });
       return data.data;
     },
   });
@@ -231,6 +268,52 @@ export function AdminCollegePage() {
     onError: (err) => toast({ title: 'Failed', description: getApiErrorMessage(err), type: 'error' }),
   });
 
+  const createPlacementRecordMutation = useMutation({
+    mutationFn: (payload) => api.post('/admin/placement-records', payload),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['admin-placement-records'] });
+      queryClient.invalidateQueries({ queryKey: ['companies'] });
+      queryClient.invalidateQueries({ queryKey: ['admin-audit'] });
+      setRecordForm((prev) => ({
+        ...prev,
+        branchesText: '',
+        studentsEligible: '',
+        studentsAppeared: '',
+        studentsSelected: '',
+        offersIssued: '',
+        minCgpa: '',
+        backlogPolicy: '',
+        roleTitle: '',
+        minCtc: '',
+        maxCtc: '',
+      }));
+      toast({ title: 'Placement record saved', type: 'success' });
+    },
+    onError: (err) => toast({ title: 'Failed', description: getApiErrorMessage(err), type: 'error' }),
+  });
+
+  const verifyRecordMutation = useMutation({
+    mutationFn: ({ id, verificationStatus }) =>
+      api.patch(`/admin/placement-records/${id}/verify`, { verificationStatus }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['admin-placement-records'] });
+      queryClient.invalidateQueries({ queryKey: ['companies'] });
+      queryClient.invalidateQueries({ queryKey: ['admin-audit'] });
+      toast({ title: 'Verification status updated', type: 'success' });
+    },
+    onError: (err) => toast({ title: 'Failed', description: getApiErrorMessage(err), type: 'error' }),
+  });
+
+  const deleteRecordMutation = useMutation({
+    mutationFn: (id) => api.delete(`/admin/placement-records/${id}`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['admin-placement-records'] });
+      queryClient.invalidateQueries({ queryKey: ['companies'] });
+      toast({ title: 'Placement record deleted', type: 'info' });
+    },
+    onError: (err) => toast({ title: 'Failed', description: getApiErrorMessage(err), type: 'error' }),
+  });
+
   const downloadErrorReport = () => {
     if (!importResult?.errorReportCsv) return;
     const blob = new Blob([importResult.errorReportCsv], { type: 'text/csv;charset=utf-8;' });
@@ -257,6 +340,7 @@ export function AdminCollegePage() {
         tabs={[
           { id: 'overview', label: 'Analytics' },
           { id: 'moderation', label: `Moderation (${overview?.pendingExperiencesCount ?? 0})` },
+          { id: 'placement-records', label: 'Verified Records' },
           { id: 'catalog', label: 'Companies & Questions' },
           { id: 'import', label: 'CSV Import' },
           { id: 'users', label: 'Users' },
@@ -371,6 +455,307 @@ export function AdminCollegePage() {
         </div>
       )}
 
+      {tab === 'placement-records' && (
+        <div className="grid lg:grid-cols-5 gap-6">
+          <Card className="lg:col-span-2">
+            <CardHeader>
+              <CardTitle>Publish College Placement Record</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const branches = recordForm.branchesText
+                    .split(',')
+                    .map((s) => s.trim())
+                    .filter(Boolean);
+                  const rounds = recordForm.roundsText
+                    .split('|')
+                    .map((s) => s.trim())
+                    .filter(Boolean)
+                    .map((name, idx) => ({
+                      order: idx + 1,
+                      name,
+                      roundType: name.toLowerCase().includes('hr')
+                        ? 'hr_interview'
+                        : name.toLowerCase().includes('assessment') ||
+                            name.toLowerCase().includes('online')
+                          ? 'online_assessment'
+                          : name.toLowerCase().includes('coding')
+                            ? 'coding_assessment'
+                            : 'technical_interview',
+                    }));
+                  const minCtcNum = recordForm.minCtc !== '' ? Number(recordForm.minCtc) : null;
+                  const maxCtcNum = recordForm.maxCtc !== '' ? Number(recordForm.maxCtc) : null;
+                  const pkgSummary =
+                    minCtcNum !== null || maxCtcNum !== null
+                      ? {
+                          compensationType: 'annual_ctc',
+                          currency: 'INR',
+                          unitLabel: 'LPA',
+                          minCtc: minCtcNum ?? maxCtcNum,
+                          maxCtc: maxCtcNum ?? minCtcNum,
+                        }
+                      : { compensationType: 'unspecified' };
+
+                  createPlacementRecordMutation.mutate({
+                    companyId: recordForm.companyId || companiesData?.items?.[0]?.id,
+                    recruitmentYear: Number(recordForm.recruitmentYear),
+                    academicYear: recordForm.academicYear,
+                    recruiterListed: true,
+                    campusDriveConfirmed: true,
+                    eligibleBranches: branches,
+                    studentsEligible:
+                      recordForm.studentsEligible !== '' ? Number(recordForm.studentsEligible) : null,
+                    studentsAppeared:
+                      recordForm.studentsAppeared !== '' ? Number(recordForm.studentsAppeared) : null,
+                    studentsSelected:
+                      recordForm.studentsSelected !== '' ? Number(recordForm.studentsSelected) : null,
+                    offersIssued:
+                      recordForm.offersIssued !== '' ? Number(recordForm.offersIssued) : null,
+                    eligibility: {
+                      minCgpa: recordForm.minCgpa !== '' ? Number(recordForm.minCgpa) : null,
+                      backlogPolicy: recordForm.backlogPolicy,
+                    },
+                    roles: recordForm.roleTitle
+                      ? [
+                          {
+                            title: recordForm.roleTitle,
+                            packageDetails: pkgSummary,
+                          },
+                        ]
+                      : [],
+                    packageSummary: pkgSummary,
+                    rounds,
+                    sourceName: recordForm.sourceName,
+                    sourceUrl: recordForm.sourceUrl,
+                    verificationStatus: recordForm.verificationStatus,
+                  });
+                }}
+                className="space-y-3"
+              >
+                <Input
+                  label="Filter Company Directory"
+                  placeholder="Type company name (e.g. Google, TCS)..."
+                  value={companyPickerSearch}
+                  onChange={(e) => setCompanyPickerSearch(e.target.value)}
+                />
+                <Select
+                  label="Company"
+                  value={recordForm.companyId || companiesData?.items?.[0]?.id || ''}
+                  onChange={(e) => setRecordForm({ ...recordForm, companyId: e.target.value })}
+                  options={(companiesData?.items || []).map((c) => ({
+                    value: c.id,
+                    label: `${c.name} (${c.primaryCategory || c.industry})`,
+                  }))}
+                />
+                <div className="grid grid-cols-2 gap-3">
+                  <Input
+                    label="Recruitment Year"
+                    type="number"
+                    required
+                    value={recordForm.recruitmentYear}
+                    onChange={(e) =>
+                      setRecordForm({ ...recordForm, recruitmentYear: e.target.value })
+                    }
+                  />
+                  <Input
+                    label="Academic Year"
+                    required
+                    value={recordForm.academicYear}
+                    onChange={(e) => setRecordForm({ ...recordForm, academicYear: e.target.value })}
+                  />
+                </div>
+                <Input
+                  label="Eligible Branches (comma-separated, leave blank if unpublished)"
+                  placeholder="CSE, ECE, IT"
+                  value={recordForm.branchesText}
+                  onChange={(e) => setRecordForm({ ...recordForm, branchesText: e.target.value })}
+                />
+                <div className="grid grid-cols-2 gap-3">
+                  <Input
+                    label="Students Appeared (blank if unpublished)"
+                    type="number"
+                    value={recordForm.studentsAppeared}
+                    onChange={(e) =>
+                      setRecordForm({ ...recordForm, studentsAppeared: e.target.value })
+                    }
+                  />
+                  <Input
+                    label="Students Selected (blank if unpublished)"
+                    type="number"
+                    value={recordForm.studentsSelected}
+                    onChange={(e) =>
+                      setRecordForm({ ...recordForm, studentsSelected: e.target.value })
+                    }
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <Input
+                    label="Offers Issued (blank if unpublished)"
+                    type="number"
+                    value={recordForm.offersIssued}
+                    onChange={(e) => setRecordForm({ ...recordForm, offersIssued: e.target.value })}
+                  />
+                  <Input
+                    label="Min CGPA (blank if unpublished)"
+                    type="number"
+                    step="0.1"
+                    value={recordForm.minCgpa}
+                    onChange={(e) => setRecordForm({ ...recordForm, minCgpa: e.target.value })}
+                  />
+                </div>
+                <Input
+                  label="Job Role Title (optional)"
+                  placeholder="Software Development Engineer"
+                  value={recordForm.roleTitle}
+                  onChange={(e) => setRecordForm({ ...recordForm, roleTitle: e.target.value })}
+                />
+                <div className="grid grid-cols-2 gap-3">
+                  <Input
+                    label="Min CTC LPA (optional)"
+                    type="number"
+                    step="0.1"
+                    value={recordForm.minCtc}
+                    onChange={(e) => setRecordForm({ ...recordForm, minCtc: e.target.value })}
+                  />
+                  <Input
+                    label="Max CTC LPA (optional)"
+                    type="number"
+                    step="0.1"
+                    value={recordForm.maxCtc}
+                    onChange={(e) => setRecordForm({ ...recordForm, maxCtc: e.target.value })}
+                  />
+                </div>
+                <Input
+                  label="Rounds (pipe-separated in order)"
+                  value={recordForm.roundsText}
+                  onChange={(e) => setRecordForm({ ...recordForm, roundsText: e.target.value })}
+                />
+                <Input
+                  label="Official Source Name"
+                  required
+                  placeholder="Placement Cell Report 2024-25"
+                  value={recordForm.sourceName}
+                  onChange={(e) => setRecordForm({ ...recordForm, sourceName: e.target.value })}
+                />
+                <Input
+                  label="Official Source URL"
+                  type="url"
+                  required
+                  placeholder="https://college.edu/placements/report"
+                  value={recordForm.sourceUrl}
+                  onChange={(e) => setRecordForm({ ...recordForm, sourceUrl: e.target.value })}
+                />
+                <Select
+                  label="Verification Status"
+                  value={recordForm.verificationStatus}
+                  onChange={(e) =>
+                    setRecordForm({ ...recordForm, verificationStatus: e.target.value })
+                  }
+                  options={[
+                    { value: 'VERIFIED', label: 'VERIFIED (Official source confirmed)' },
+                    { value: 'PENDING', label: 'PENDING (Awaiting review)' },
+                    { value: 'OUTDATED', label: 'OUTDATED (Needs revalidation)' },
+                    { value: 'UNAVAILABLE', label: 'UNAVAILABLE' },
+                  ]}
+                />
+                <Button
+                  type="submit"
+                  size="sm"
+                  loading={createPlacementRecordMutation.isPending}
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  Save Official Record
+                </Button>
+              </form>
+            </CardContent>
+          </Card>
+
+          <Card className="lg:col-span-3">
+            <CardHeader>
+              <CardTitle>College Placement Records ({user?.college?.name})</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {loadingRecords ? (
+                <SkeletonCard />
+              ) : (placementRecordsData?.items || []).length === 0 ? (
+                <EmptyState
+                  title="No college placement records yet"
+                  description="Submit official campus recruitment records using official college placement portals or reports."
+                />
+              ) : (
+                <>
+                  <div className="space-y-2.5">
+                    {placementRecordsData.items.map((rec) => (
+                      <div
+                        key={rec.id}
+                        className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs"
+                      >
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-bold text-sm">{rec.companyId?.name}</span>
+                            <Badge variant="neutral">{rec.recruitmentYear}</Badge>
+                            <Badge
+                              variant={
+                                rec.verificationStatus === 'VERIFIED'
+                                  ? 'success'
+                                  : rec.verificationStatus === 'PENDING'
+                                    ? 'amber'
+                                    : 'neutral'
+                              }
+                            >
+                              {rec.verificationStatus}
+                            </Badge>
+                          </div>
+                          <p className="text-slate-500">
+                            Branches:{' '}
+                            {rec.eligibleBranches?.length
+                              ? rec.eligibleBranches.join(', ')
+                              : 'Not published by the college.'}{' '}
+                            &bull; Source: {rec.sourceName || 'Official Portal'}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <Select
+                            aria-label={`Verification status for ${rec.companyId?.name}`}
+                            value={rec.verificationStatus}
+                            onChange={(e) =>
+                              verifyRecordMutation.mutate({
+                                id: rec.id,
+                                verificationStatus: e.target.value,
+                              })
+                            }
+                            options={[
+                              { value: 'VERIFIED', label: 'VERIFIED' },
+                              { value: 'PENDING', label: 'PENDING' },
+                              { value: 'OUTDATED', label: 'OUTDATED' },
+                              { value: 'UNAVAILABLE', label: 'UNAVAILABLE' },
+                            ]}
+                          />
+                          <button
+                            type="button"
+                            aria-label="Delete record"
+                            onClick={() => deleteRecordMutation.mutate(rec.id)}
+                            className="text-slate-400 hover:text-red-600 p-1.5"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <Pagination
+                    pagination={placementRecordsData?.pagination}
+                    onPageChange={setRecordPage}
+                  />
+                </>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
       {tab === 'catalog' && (
         <div className="grid lg:grid-cols-2 gap-6">
           <Card>
@@ -428,16 +813,18 @@ export function AdminCollegePage() {
                 {(companiesData?.items || []).map((c) => (
                   <div key={c.id} className="py-2 flex items-center justify-between text-xs">
                     <span className="font-semibold">
-                      {c.name} ({c.averagePackageLpa} LPA)
+                      {c.name} {c.isGlobalCatalog ? '(Global Directory)' : `(${c.averagePackageLpa} LPA)`}
                     </span>
-                    <button
-                      type="button"
-                      aria-label={`Delete ${c.name}`}
-                      onClick={() => deleteCompanyMutation.mutate(c.id)}
-                      className="text-slate-400 hover:text-red-600 p-1"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                    {!c.isGlobalCatalog && (
+                      <button
+                        type="button"
+                        aria-label={`Delete ${c.name}`}
+                        onClick={() => deleteCompanyMutation.mutate(c.id)}
+                        className="text-slate-400 hover:text-red-600 p-1"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                   </div>
                 ))}
               </div>

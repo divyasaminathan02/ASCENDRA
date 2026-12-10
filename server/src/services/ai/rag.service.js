@@ -6,6 +6,7 @@ import {
   InterviewExperience,
   KnowledgeDocument,
   PlacementDrive,
+  PlacementRecord,
   Question,
 } from '../../models/index.js';
 import {
@@ -99,11 +100,14 @@ async function upsertChunk({
 export async function reindexCollegeKnowledgeBase({ collegeId, userId }) {
   const stats = { created: 0, updated: 0, skipped: 0 };
 
-  const [companies, drives, questions, experiences] = await Promise.all([
-    Company.find({ collegeId }).lean(),
+  const [companies, drives, questions, experiences, verifiedPlacementRecords] = await Promise.all([
+    Company.find({ $or: [{ collegeId }, { isGlobalCatalog: true }] }).limit(120).lean(),
     PlacementDrive.find({ collegeId }).populate('companyId', 'name').lean(),
     Question.find({ collegeId }).populate('companyId', 'name').lean(),
     InterviewExperience.find({ collegeId, verificationStatus: 'approved' }).lean(),
+    PlacementRecord.find({ collegeId, verificationStatus: 'VERIFIED' })
+      .populate('companyId', 'name')
+      .lean(),
   ]);
 
   for (const c of companies) {
@@ -138,6 +142,29 @@ export async function reindexCollegeKnowledgeBase({ collegeId, userId }) {
       });
       stats[r.action]++;
     }
+  }
+
+  for (const pr of verifiedPlacementRecords) {
+    const compName = pr.companyId?.name || 'Company';
+    const branches = (pr.eligibleBranches || []).length
+      ? pr.eligibleBranches.join(', ')
+      : 'Not published by the college';
+    const roleTitles = (pr.roles || []).map((r) => r.title).join(', ') || 'Not published by the college';
+    const roundNames = (pr.rounds || []).map((r) => `${r.order}. ${r.name}`).join(' -> ') || 'Not published by the college';
+    const raw = `Verified College Placement Record (${pr.academicYear}): ${compName}. Source: ${pr.sourceName} (${pr.sourceUrl}). Branches: ${branches}. Roles: ${roleTitles}. Rounds: ${roundNames}.`;
+    const r = await upsertChunk({
+      collegeId,
+      sourceType: 'curated',
+      sourceId: `pr-${pr._id}`,
+      sourceTitle: `${compName} Verified Placement Record (${pr.academicYear})`,
+      companyId: pr.companyId?._id,
+      companyName: compName,
+      chunkIndex: 0,
+      content: raw,
+      isSample: Boolean(pr.isSample),
+      userId,
+    });
+    stats[r.action]++;
   }
 
   for (const d of drives) {

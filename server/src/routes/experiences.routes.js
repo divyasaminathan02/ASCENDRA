@@ -173,7 +173,7 @@ router.post('/', validate({ body: createExperienceSchema }), async (req, res, ne
     let companyId = req.body.companyId || undefined;
     if (!companyId) {
       const matchedCompany = await Company.findOne({
-        ...req.collegeFilter,
+        $or: [{ ...req.collegeFilter }, { isGlobalCatalog: true }],
         name: { $regex: `^${escapeRegex(req.body.companyName)}$`, $options: 'i' },
       }).select('_id');
       companyId = matchedCompany?._id;

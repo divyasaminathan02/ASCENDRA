@@ -24,6 +24,7 @@ import {
 } from '../models/index.js';
 import { logger } from '../utils/logger.js';
 import { reindexCollegeKnowledgeBase } from '../services/ai/rag.service.js';
+import { seedRealWorldIntelligence } from './seedRealWorldIntelligence.js';
 
 const SAMPLE_COMPANIES = [
   {
@@ -1540,6 +1541,8 @@ async function seed() {
     collegeId: college._id,
     userId: admin._id,
   });
+
+  await seedRealWorldIntelligence({ manageConnection: false });
 
   logger.info(
     {

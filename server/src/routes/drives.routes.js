@@ -78,7 +78,10 @@ router.post(
       const { companyName, title, role, packageLpa, location, workMode, minCgpa, deadline, description } =
         req.body;
 
-      let company = await Company.findOne({ ...req.collegeFilter, name: companyName });
+      let company = await Company.findOne({
+        $or: [{ ...req.collegeFilter }, { isGlobalCatalog: true }],
+        name: companyName,
+      });
       if (!company) {
         company = await Company.create({
           collegeId: req.collegeId,

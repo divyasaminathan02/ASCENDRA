@@ -1,28 +1,81 @@
 import express from 'express';
+import mongoose from 'mongoose';
 import { requireAuth, scopeCollege } from '../middleware/auth.js';
 import {
+  College,
   Company,
   InterviewExperience,
   PlacementDrive,
+  PlacementRecord,
   Question,
   Round,
 } from '../models/index.js';
+import { COMPANY_CATEGORIES, REAL_WORLD_COMPANIES } from '../data/realCompaniesCatalog.js';
+import { resolveCachedCompanyLogo, sanitizeDomain } from '../services/companyLogo.service.js';
 import { Errors } from '../utils/AppError.js';
-import { escapeRegex } from '../utils/regex.js';
 import { buildPaginationMeta, parsePagination } from '../utils/pagination.js';
+import { escapeRegex } from '../utils/regex.js';
 import { serializeExperience } from '../services/experiences.service.js';
 
 const router = express.Router();
+
+const catalogDomainBySlug = new Map(REAL_WORLD_COMPANIES.map((c) => [c.slug, c.domain]));
+
+// Public cached logo resolver so <img src="/api/companies/logo/:identifier" /> works cleanly without exposing API keys
+router.get('/logo/:identifier', async (req, res, next) => {
+  try {
+    const rawId = String(req.params.identifier || '').trim();
+    const lowerId = rawId.toLowerCase();
+    let domain = sanitizeDomain(req.query.domain || catalogDomainBySlug.get(lowerId) || '');
+
+    if (!domain && rawId && mongoose.connection.readyState === 1) {
+      const orClauses = [{ slug: lowerId }];
+      if (mongoose.Types.ObjectId.isValid(rawId)) {
+        orClauses.push({ _id: rawId });
+      }
+      const company = await Company.findOne({ $or: orClauses }).select('domain website').lean();
+      domain = sanitizeDomain(company?.domain || company?.website || rawId);
+    }
+
+    if (!domain) {
+      domain = sanitizeDomain(rawId);
+    }
+
+    if (!domain) {
+      return res.status(404).end();
+    }
+
+    const resolved = await resolveCachedCompanyLogo(domain);
+    if (!resolved) {
+      return res.status(404).end();
+    }
+
+    res.setHeader('Content-Type', resolved.contentType);
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    return res.send(resolved.buffer);
+  } catch (err) {
+    return next(err);
+  }
+});
+
 router.use(requireAuth, scopeCollege);
 
 router.get('/analytics/college', async (req, res, next) => {
   try {
-    const companies = await Company.find({ ...req.collegeFilter }).lean();
-    const drivesCount = await PlacementDrive.countDocuments({ ...req.collegeFilter });
-    const experiencesCount = await InterviewExperience.countDocuments({
-      ...req.collegeFilter,
-      verificationStatus: 'approved',
-    });
+    const [companies, drivesCount, experiencesCount, verifiedRecords] = await Promise.all([
+      Company.find({ ...req.collegeFilter }).lean(),
+      PlacementDrive.countDocuments({ ...req.collegeFilter }),
+      InterviewExperience.countDocuments({
+        ...req.collegeFilter,
+        verificationStatus: 'approved',
+      }),
+      PlacementRecord.find({
+        ...req.collegeFilter,
+        verificationStatus: 'VERIFIED',
+      })
+        .populate('companyId', 'name slug primaryCategory')
+        .lean(),
+    ]);
 
     const yearMap = new Map();
     const roleMap = new Map();
@@ -66,10 +119,11 @@ router.get('/analytics/college', async (req, res, next) => {
       success: true,
       data: {
         summary: {
-          companiesVisited: companies.length,
+          companiesVisited: Math.max(companies.length, verifiedRecords.length),
           activeDrives: drivesCount,
           verifiedStories: experiencesCount,
           totalOffersRecorded: offersByYear.reduce((s, y) => s + y.offers, 0),
+          verifiedPlacementRecordsCount: verifiedRecords.length,
         },
         offersByYear,
         topRoles,
@@ -86,66 +140,193 @@ router.get('/analytics/college', async (req, res, next) => {
 
 router.get('/', async (req, res, next) => {
   try {
-    const { page, limit, skip } = parsePagination(req.query, 9, 50);
-    const { search, role, minPackage, maxPackage, year, visitingStatus, tier, sort } = req.query;
+    const { page, limit, skip } = parsePagination(req.query, 12, 60);
+    const {
+      search,
+      category,
+      role,
+      minPackage,
+      maxPackage,
+      year,
+      visitingStatus,
+      tier,
+      hasVerifiedRecords,
+      sort = 'colleges_desc',
+    } = req.query;
 
-    const filter = { ...req.collegeFilter };
+    // Aggregate authentic VERIFIED placement records per companyId
+    const verifiedStatsRaw = await PlacementRecord.aggregate([
+      { $match: { verificationStatus: 'VERIFIED' } },
+      {
+        $group: {
+          _id: '$companyId',
+          colleges: { $addToSet: '$collegeId' },
+          years: { $addToSet: '$recruitmentYear' },
+          lastVerifiedAt: { $max: '$lastVerifiedAt' },
+        },
+      },
+    ]);
+
+    const verifiedStatsMap = new Map(
+      verifiedStatsRaw.map((row) => [
+        row._id.toString(),
+        {
+          verifiedCollegesCount: (row.colleges || []).length,
+          availableYears: (row.years || []).sort((a, b) => b - a),
+          lastVerifiedAt: row.lastVerifiedAt || null,
+        },
+      ])
+    );
+
+    const scopeClauses = [{ isGlobalCatalog: true }, { ...req.collegeFilter }];
+    const andClauses = [{ $or: scopeClauses }];
+
     if (search) {
       const safeSearch = escapeRegex(search);
-      filter.$or = [
-        { name: { $regex: safeSearch, $options: 'i' } },
-        { industry: { $regex: safeSearch, $options: 'i' } },
-        { rolesOffered: { $regex: safeSearch, $options: 'i' } },
-      ];
+      andClauses.push({
+        $or: [
+          { name: { $regex: safeSearch, $options: 'i' } },
+          { aliases: { $regex: safeSearch, $options: 'i' } },
+          { industry: { $regex: safeSearch, $options: 'i' } },
+          { primaryCategory: { $regex: safeSearch, $options: 'i' } },
+          { categories: { $regex: safeSearch, $options: 'i' } },
+          { rolesOffered: { $regex: safeSearch, $options: 'i' } },
+          { domain: { $regex: safeSearch, $options: 'i' } },
+        ],
+      });
     }
+
+    if (category && category !== 'all') {
+      andClauses.push({
+        $or: [{ categories: category }, { primaryCategory: category }],
+      });
+    }
+
     if (role && role !== 'all') {
-      filter.rolesOffered = { $regex: escapeRegex(role), $options: 'i' };
+      andClauses.push({ rolesOffered: { $regex: escapeRegex(role), $options: 'i' } });
     }
+
     if (visitingStatus && visitingStatus !== 'all') {
-      filter.visitingStatus = visitingStatus;
+      andClauses.push({ visitingStatus });
     }
+
     if (tier && tier !== 'all') {
-      filter.tier = tier;
+      andClauses.push({ tier });
     }
-    if (year && year !== 'all') {
-      filter.visitedYears = Number(year);
-    }
+
     if (minPackage || maxPackage) {
-      filter.averagePackageLpa = {};
-      if (minPackage) filter.averagePackageLpa.$gte = Number(minPackage);
-      if (maxPackage) filter.averagePackageLpa.$lte = Number(maxPackage);
+      const pkgFilter = {};
+      if (minPackage) pkgFilter.$gte = Number(minPackage);
+      if (maxPackage) pkgFilter.$lte = Number(maxPackage);
+      andClauses.push({ averagePackageLpa: pkgFilter });
     }
 
-    const sortMap = {
-      package_desc: { averagePackageLpa: -1, name: 1 },
-      package_asc: { averagePackageLpa: 1, name: 1 },
-      name_asc: { name: 1 },
-      recent: { lastUpdated: -1, createdAt: -1 },
-    };
+    let yearMatchedCompanyIds = null;
+    if (year && year !== 'all') {
+      const numYear = Number(year);
+      yearMatchedCompanyIds = await PlacementRecord.distinct('companyId', {
+        verificationStatus: 'VERIFIED',
+        recruitmentYear: numYear,
+      });
+      andClauses.push({
+        $or: [{ visitedYears: numYear }, { _id: { $in: yearMatchedCompanyIds } }],
+      });
+    }
 
-    const [items, total, allCompaniesMeta] = await Promise.all([
-      Company.find(filter)
-        .sort(sortMap[sort] || sortMap.package_desc)
-        .skip(skip)
-        .limit(limit)
-        .lean(),
-      Company.countDocuments(filter),
-      Company.find({ ...req.collegeFilter }).select('rolesOffered visitedYears').lean(),
+    if (hasVerifiedRecords === 'true') {
+      const verifiedIds = Array.from(verifiedStatsMap.keys()).map(
+        (id) => new mongoose.Types.ObjectId(id)
+      );
+      andClauses.push({ _id: { $in: verifiedIds } });
+    }
+
+    const filter = andClauses.length === 1 ? andClauses[0] : { $and: andClauses };
+
+    let allFiltered = await Company.find(filter).lean();
+
+    allFiltered = allFiltered.map((c) => {
+      const vStats = verifiedStatsMap.get(c._id.toString()) || {
+        verifiedCollegesCount: 0,
+        availableYears: [],
+        lastVerifiedAt: null,
+      };
+      const mergedYears = Array.from(
+        new Set([...(vStats.availableYears || []), ...(c.visitedYears || [])])
+      ).sort((a, b) => b - a);
+
+      return {
+        ...c,
+        id: c._id.toString(),
+        verifiedCollegesCount: vStats.verifiedCollegesCount,
+        availableYears: vStats.availableYears.length > 0 ? vStats.availableYears : mergedYears,
+        lastVerifiedAt: vStats.lastVerifiedAt,
+      };
+    });
+
+    if (sort === 'name_asc') {
+      allFiltered.sort((a, b) => a.name.localeCompare(b.name));
+    } else if (sort === 'name_desc') {
+      allFiltered.sort((a, b) => b.name.localeCompare(a.name));
+    } else if (sort === 'package_desc') {
+      allFiltered.sort(
+        (a, b) =>
+          (b.averagePackageLpa || 0) - (a.averagePackageLpa || 0) ||
+          b.verifiedCollegesCount - a.verifiedCollegesCount ||
+          a.name.localeCompare(b.name)
+      );
+    } else if (sort === 'package_asc') {
+      allFiltered.sort(
+        (a, b) => (a.averagePackageLpa || 0) - (b.averagePackageLpa || 0) || a.name.localeCompare(b.name)
+      );
+    } else if (sort === 'recent') {
+      allFiltered.sort(
+        (a, b) =>
+          new Date(b.lastVerifiedAt || b.lastUpdated || b.createdAt).getTime() -
+          new Date(a.lastVerifiedAt || a.lastUpdated || a.createdAt).getTime()
+      );
+    } else {
+      // colleges_desc (default): verified colleges first, then alphabetical
+      allFiltered.sort(
+        (a, b) => b.verifiedCollegesCount - a.verifiedCollegesCount || a.name.localeCompare(b.name)
+      );
+    }
+
+    const total = allFiltered.length;
+    const pagedItems = allFiltered.slice(skip, skip + limit);
+
+    const [allCompaniesMeta, allVerifiedYears] = await Promise.all([
+      Company.find({ $or: scopeClauses }).select('rolesOffered visitedYears categories primaryCategory').lean(),
+      PlacementRecord.distinct('recruitmentYear', { verificationStatus: 'VERIFIED' }),
     ]);
 
     const availableRoles = Array.from(
       new Set(allCompaniesMeta.flatMap((c) => c.rolesOffered || []))
     ).sort();
     const availableYears = Array.from(
-      new Set(allCompaniesMeta.flatMap((c) => c.visitedYears || []))
+      new Set([...allVerifiedYears, ...allCompaniesMeta.flatMap((c) => c.visitedYears || [])])
     ).sort((a, b) => b - a);
+
+    const verifiedCollegesTotal = await College.countDocuments({
+      _id: {
+        $in: await PlacementRecord.distinct('collegeId', { verificationStatus: 'VERIFIED' }),
+      },
+    });
 
     res.json({
       success: true,
       data: {
-        items: items.map((c) => ({ ...c, id: c._id.toString() })),
+        items: pagedItems,
         pagination: buildPaginationMeta({ page, limit, total }),
-        facets: { roles: availableRoles, years: availableYears },
+        summary: {
+          totalCatalogCompanies: allCompaniesMeta.length,
+          companiesWithVerifiedRecords: verifiedStatsMap.size,
+          verifiedCollegesTotal,
+        },
+        facets: {
+          categories: COMPANY_CATEGORIES,
+          roles: availableRoles,
+          years: availableYears,
+        },
       },
     });
   } catch (err) {
@@ -155,12 +336,22 @@ router.get('/', async (req, res, next) => {
 
 router.get('/:id', async (req, res, next) => {
   try {
-    const company = await Company.findOne({ _id: req.params.id, ...req.collegeFilter }).lean();
-    if (!company) {
-      throw Errors.notFound('Company not found in your college.');
+    const idParam = String(req.params.id || '').trim();
+    const scopeOr = [{ isGlobalCatalog: true }, { ...req.collegeFilter }];
+    const matchClauses = [{ slug: idParam.toLowerCase() }];
+    if (mongoose.Types.ObjectId.isValid(idParam)) {
+      matchClauses.unshift({ _id: idParam });
     }
 
-    const [drives, questions, experiences] = await Promise.all([
+    const company = await Company.findOne({
+      $and: [{ $or: scopeOr }, { $or: matchClauses }],
+    }).lean();
+
+    if (!company) {
+      throw Errors.notFound('Company not found.');
+    }
+
+    const [drives, questions, experiences, rawRecords] = await Promise.all([
       PlacementDrive.find({ ...req.collegeFilter, companyId: company._id })
         .sort({ deadline: 1 })
         .lean(),
@@ -174,6 +365,20 @@ router.get('/:id', async (req, res, next) => {
       })
         .populate('authorId', 'name role department graduationYear')
         .sort({ isVerifiedPost: -1, createdAt: -1 })
+        .lean(),
+      PlacementRecord.find({
+        companyId: company._id,
+        $or: [{ verificationStatus: 'VERIFIED' }, { ...req.collegeFilter }],
+      })
+        .populate(
+          'collegeId',
+          'name code collegeType city state location website placementPortalUrl officialReportsUrl isSample'
+        )
+        .populate(
+          'sourceDocumentId',
+          'title documentType sourceUrl publicationDate academicYear publisher verificationStatus lastVerifiedAt'
+        )
+        .sort({ verificationStatus: -1, recruitmentYear: -1 })
         .lean(),
     ]);
 
@@ -203,10 +408,59 @@ router.get('/:id', async (req, res, next) => {
       })),
     }));
 
+    const collegeRecords = rawRecords
+      .filter((r) => r.collegeId)
+      .map((r) => ({
+        ...r,
+        id: r._id.toString(),
+        college: {
+          id: r.collegeId._id.toString(),
+          name: r.collegeId.name,
+          code: r.collegeId.code,
+          collegeType: r.collegeId.collegeType || 'Engineering College',
+          city: r.collegeId.city || '',
+          state: r.collegeId.state || '',
+          location:
+            r.collegeId.location ||
+            [r.collegeId.city, r.collegeId.state].filter(Boolean).join(', ') ||
+            'India',
+          website: r.collegeId.website || '',
+          placementPortalUrl: r.collegeId.placementPortalUrl || '',
+          officialReportsUrl: r.collegeId.officialReportsUrl || '',
+          isSample: Boolean(r.collegeId.isSample),
+        },
+        sourceDocument: r.sourceDocumentId
+          ? {
+              id: r.sourceDocumentId._id.toString(),
+              title: r.sourceDocumentId.title,
+              documentType: r.sourceDocumentId.documentType,
+              sourceUrl: r.sourceDocumentId.sourceUrl,
+              publicationDate: r.sourceDocumentId.publicationDate,
+              academicYear: r.sourceDocumentId.academicYear,
+              publisher: r.sourceDocumentId.publisher,
+              verificationStatus: r.sourceDocumentId.verificationStatus,
+              lastVerifiedAt: r.sourceDocumentId.lastVerifiedAt,
+            }
+          : null,
+      }));
+
+    // Verified statistics strictly exclude PENDING/UNAVAILABLE/OUTDATED
+    const verifiedOnly = collegeRecords.filter((r) => r.verificationStatus === 'VERIFIED');
+    const verifiedCollegesCount = new Set(verifiedOnly.map((r) => r.college.id)).size;
+    const availableYears = Array.from(new Set(verifiedOnly.map((r) => r.recruitmentYear))).sort(
+      (a, b) => b - a
+    );
+
     res.json({
       success: true,
       data: {
-        company: { ...company, id: company._id.toString() },
+        company: {
+          ...company,
+          id: company._id.toString(),
+          verifiedCollegesCount,
+          availableYears,
+        },
+        collegeRecords,
         drives: drives.map((d) => ({ ...d, id: d._id.toString() })),
         rounds,
         groupedQuestions,

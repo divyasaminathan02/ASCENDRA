@@ -157,7 +157,10 @@ router.post('/plans', validate({ body: createPlanSchema }), async (req, res, nex
   try {
     let companyName = req.body.companyName;
     if (req.body.companyId && !companyName) {
-      const c = await Company.findOne({ _id: req.body.companyId, ...req.collegeFilter }).select('name');
+      const c = await Company.findOne({
+        _id: req.body.companyId,
+        $or: [{ ...req.collegeFilter }, { isGlobalCatalog: true }],
+      }).select('name');
       companyName = c?.name || '';
     }
 

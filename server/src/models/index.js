@@ -1,6 +1,8 @@
 export { College } from './College.js';
 export { User, USER_ROLES } from './User.js';
 export { Company } from './Company.js';
+export { PlacementRecord } from './PlacementRecord.js';
+export { SourceDocument, VERIFICATION_STATUSES } from './SourceDocument.js';
 export { PlacementDrive } from './PlacementDrive.js';
 export { Round } from './Round.js';
 export { Question, DSA_TOPICS } from './Question.js';

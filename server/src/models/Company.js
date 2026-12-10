@@ -23,13 +23,23 @@ const companySchema = new mongoose.Schema(
     collegeId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'College',
-      required: true,
+      required: false,
+      default: null,
       index: true,
     },
+    isGlobalCatalog: { type: Boolean, default: false, index: true },
+    slug: { type: String, trim: true, lowercase: true, default: '' },
     name: { type: String, required: true, trim: true, maxlength: 140 },
+    aliases: { type: [String], default: [] },
+    primaryCategory: { type: String, trim: true, default: '', index: true },
+    categories: { type: [String], default: [], index: true },
     industry: { type: String, trim: true, default: 'Technology' },
+    domain: { type: String, trim: true, lowercase: true, default: '' },
     website: { type: String, trim: true, default: '' },
+    careersUrl: { type: String, trim: true, default: '' },
     logoUrl: { type: String, trim: true, default: '' },
+    logoProvider: { type: String, trim: true, default: 'gstatic-favicon-v2' },
+    headquarters: { type: String, trim: true, default: '' },
     tier: {
       type: String,
       enum: ['dream', 'super_dream', 'core', 'startup'],
@@ -89,6 +99,12 @@ const companySchema = new mongoose.Schema(
 );
 
 companySchema.index({ collegeId: 1, name: 1 }, { unique: true });
+companySchema.index(
+  { slug: 1 },
+  { unique: true, partialFilterExpression: { isGlobalCatalog: true, slug: { $gt: '' } } }
+);
 companySchema.index({ collegeId: 1, averagePackageLpa: -1 });
+companySchema.index({ isGlobalCatalog: 1, name: 1 });
+companySchema.index({ categories: 1, name: 1 });
 
 export const Company = mongoose.model('Company', companySchema);

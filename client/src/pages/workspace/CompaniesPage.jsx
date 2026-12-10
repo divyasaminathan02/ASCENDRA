@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowRight, BarChart3, Building2, Search } from 'lucide-react';
+import { ArrowRight, BarChart3, Building2, CheckCircle2, ExternalLink, Search } from 'lucide-react';
 import { api } from '@/api/client';
 import { useTheme } from '@/context/ThemeContext';
+import { CompanyLogo } from '@/components/brand/CompanyLogo';
 import {
   Badge,
   Button,
@@ -21,34 +22,23 @@ export function CompaniesPage() {
   const { resolvedTheme } = useTheme();
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
-  const [role, setRole] = useState('all');
+  const [category, setCategory] = useState('all');
   const [year, setYear] = useState('all');
-  const [visitingStatus, setVisitingStatus] = useState('all');
-  const [packageFilter, setPackageFilter] = useState('all');
-  const [sort, setSort] = useState('package_desc');
-
-  const packageBounds =
-    packageFilter === '15plus'
-      ? { minPackage: 15 }
-      : packageFilter === '10to15'
-        ? { minPackage: 10, maxPackage: 15 }
-        : packageFilter === 'under10'
-          ? { maxPackage: 10 }
-          : {};
+  const [verifiedOnly, setVerifiedOnly] = useState('all');
+  const [sort, setSort] = useState('colleges_desc');
 
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ['companies', page, search, role, year, visitingStatus, packageFilter, sort],
+    queryKey: ['companies', page, search, category, year, verifiedOnly, sort],
     queryFn: async () => {
       const { data: res } = await api.get('/companies', {
         params: {
           page,
-          limit: 9,
+          limit: 12,
           search: search || undefined,
-          role,
+          category,
           year,
-          visitingStatus,
+          hasVerifiedRecords: verifiedOnly === 'verified' ? 'true' : undefined,
           sort,
-          ...packageBounds,
         },
       });
       return res.data;
@@ -57,15 +47,19 @@ export function CompaniesPage() {
 
   const companies = data?.items || [];
   const pagination = data?.pagination;
-  const facets = data?.facets || { roles: [], years: [] };
+  const summary = data?.summary || {};
+  const facets = data?.facets || { categories: [], roles: [], years: [] };
 
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-extrabold tracking-tight">Companies & Placement Insights</h1>
+          <h1 className="text-2xl font-extrabold tracking-tight">
+            Company Intelligence Directory
+          </h1>
           <p className="text-sm text-slate-600 dark:text-slate-400">
-            Explore past hiring trends, round structures, and frequently reported questions.
+            Explore real-world employers across 12 industries alongside college-wise verified
+            recruitment records and official sources.
           </p>
         </div>
         <Link to="/analytics">
@@ -76,13 +70,49 @@ export function CompaniesPage() {
         </Link>
       </div>
 
-      {/* Filters */}
+      {summary.totalCatalogCompanies > 0 && (
+        <div className="grid sm:grid-cols-3 gap-3">
+          <Card>
+            <CardContent className="p-4 flex items-center justify-between">
+              <div>
+                <p className="text-xs font-medium text-slate-500">Companies in Directory</p>
+                <p className="text-xl font-extrabold mt-0.5">{summary.totalCatalogCompanies}</p>
+              </div>
+              <Building2 className="h-5 w-5 text-indigo-500" aria-hidden="true" />
+            </CardContent>
+          </Card>
+          <Card>
+            <CardContent className="p-4 flex items-center justify-between">
+              <div>
+                <p className="text-xs font-medium text-slate-500">With Verified College Records</p>
+                <p className="text-xl font-extrabold mt-0.5">
+                  {summary.companiesWithVerifiedRecords ?? 0}
+                </p>
+              </div>
+              <CheckCircle2 className="h-5 w-5 text-emerald-500" aria-hidden="true" />
+            </CardContent>
+          </Card>
+          <Card>
+            <CardContent className="p-4 flex items-center justify-between">
+              <div>
+                <p className="text-xs font-medium text-slate-500">Verified Participating Colleges</p>
+                <p className="text-xl font-extrabold mt-0.5">
+                  {summary.verifiedCollegesTotal ?? 0}
+                </p>
+              </div>
+              <Badge variant="success">Official Sources</Badge>
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
+      {/* Search & Filters */}
       <Card>
         <CardContent className="p-4 grid sm:grid-cols-2 lg:grid-cols-6 gap-3">
           <div className="lg:col-span-2">
             <Input
-              aria-label="Search companies or roles"
-              placeholder="Search company, role, or industry..."
+              aria-label="Search companies by name, alias, or domain"
+              placeholder="Search company (e.g. Google, TCS, Razorpay)..."
               leftIcon={Search}
               value={search}
               onChange={(e) => {
@@ -91,75 +121,65 @@ export function CompaniesPage() {
               }}
             />
           </div>
+          <div className="lg:col-span-2">
+            <Select
+              aria-label="Filter by industry category"
+              value={category}
+              onChange={(e) => {
+                setCategory(e.target.value);
+                setPage(1);
+              }}
+              options={[
+                { value: 'all', label: 'All 12 Industry Categories' },
+                ...(facets.categories || []).map((cat) => ({ value: cat, label: cat })),
+              ]}
+            />
+          </div>
           <Select
-            aria-label="Filter by role"
-            value={role}
+            aria-label="Filter by recruitment record availability"
+            value={verifiedOnly}
             onChange={(e) => {
-              setRole(e.target.value);
+              setVerifiedOnly(e.target.value);
               setPage(1);
             }}
             options={[
-              { value: 'all', label: 'All roles' },
-              ...facets.roles.map((r) => ({ value: r, label: r })),
+              { value: 'all', label: 'All Companies' },
+              { value: 'verified', label: 'Verified College Records Only' },
             ]}
           />
           <Select
-            aria-label="Filter by package range"
-            value={packageFilter}
-            onChange={(e) => {
-              setPackageFilter(e.target.value);
-              setPage(1);
-            }}
-            options={[
-              { value: 'all', label: 'Any package' },
-              { value: '15plus', label: '15+ LPA' },
-              { value: '10to15', label: '10 – 15 LPA' },
-              { value: 'under10', label: 'Under 10 LPA' },
-            ]}
-          />
-          <Select
-            aria-label="Filter by visiting status"
-            value={visitingStatus}
-            onChange={(e) => {
-              setVisitingStatus(e.target.value);
-              setPage(1);
-            }}
-            options={[
-              { value: 'all', label: 'All statuses' },
-              { value: 'active', label: 'Active' },
-              { value: 'upcoming', label: 'Upcoming' },
-              { value: 'past', label: 'Past' },
-            ]}
-          />
-          <Select
-            aria-label="Filter by year"
+            aria-label="Filter by recruitment year"
             value={year}
             onChange={(e) => {
               setYear(e.target.value);
               setPage(1);
             }}
             options={[
-              { value: 'all', label: 'All years' },
-              ...facets.years.map((y) => ({ value: String(y), label: String(y) })),
+              { value: 'all', label: 'All Recruitment Years' },
+              ...(facets.years || []).map((y) => ({ value: String(y), label: String(y) })),
             ]}
           />
         </CardContent>
       </Card>
 
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs text-slate-500 dark:text-slate-400">
           Showing {companies.length} of {pagination?.total ?? 0} companies
         </p>
-        <div className="w-48">
+        <div className="w-56">
           <Select
             aria-label="Sort companies"
             value={sort}
-            onChange={(e) => setSort(e.target.value)}
+            onChange={(e) => {
+              setSort(e.target.value);
+              setPage(1);
+            }}
             options={[
+              { value: 'colleges_desc', label: 'Most Verified Colleges' },
+              { value: 'name_asc', label: 'Alphabetical: A to Z' },
+              { value: 'name_desc', label: 'Alphabetical: Z to A' },
+              { value: 'recent', label: 'Recently Verified' },
               { value: 'package_desc', label: 'Package: High to Low' },
-              { value: 'package_asc', label: 'Package: Low to High' },
-              { value: 'name_asc', label: 'Name: A to Z' },
-              { value: 'recent', label: 'Recently Updated' },
             ]}
           />
         </div>
@@ -173,7 +193,7 @@ export function CompaniesPage() {
         </div>
       ) : isError ? (
         <EmptyState
-          title="Could not load companies"
+          title="Could not load company directory"
           description="Please retry in a moment."
           actionLabel="Retry"
           onAction={() => refetch()}
@@ -182,71 +202,105 @@ export function CompaniesPage() {
         <EmptyState
           icon={Building2}
           title="No companies match your filters"
-          description="Try clearing a filter or searching another role."
+          description="Try clearing your search or selecting another industry category."
           actionLabel="Reset filters"
           onAction={() => {
             setSearch('');
-            setRole('all');
+            setCategory('all');
             setYear('all');
-            setVisitingStatus('all');
-            setPackageFilter('all');
+            setVerifiedOnly('all');
             setPage(1);
           }}
         />
       ) : (
         <>
           <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {companies.map((c) => (
-              <Link key={c.id} to={`/companies/${c.id}`} className="block group">
-                <SpotlightCard
-                  theme={resolvedTheme}
-                  className="rounded-2xl p-6 h-full transition-transform group-hover:-translate-y-0.5"
-                >
-                  <div className="flex flex-col justify-between h-full space-y-4">
-                    <div className="space-y-2">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <Badge variant="primary" className="uppercase">
-                          {c.tier?.replace('_', ' ')}
-                        </Badge>
-                        <Badge variant={c.visitingStatus === 'active' ? 'success' : 'neutral'}>
-                          {c.visitingStatus}
-                        </Badge>
-                        {c.isSample && <Badge variant="amber">Sample data</Badge>}
-                      </div>
-                      <h2 className="text-lg font-bold group-hover:text-indigo-600 dark:group-hover:text-indigo-400">
-                        {c.name}
-                      </h2>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">{c.industry}</p>
-                      <div className="flex flex-wrap gap-1 pt-1">
-                        {(c.rolesOffered || []).slice(0, 3).map((r) => (
-                          <span
-                            key={r}
-                            className="rounded-lg bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-[11px] font-medium"
-                          >
-                            {r}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
+            {companies.map((c) => {
+              const verifiedCount = c.verifiedCollegesCount ?? 0;
+              const yearsText =
+                (c.availableYears || []).length > 0 ? c.availableYears.join(', ') : 'Not published yet';
 
-                    <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs">
-                      <div>
-                        <span className="font-extrabold text-base text-indigo-600 dark:text-indigo-400">
-                          {c.averagePackageLpa} LPA
-                        </span>
-                        <p className="text-[10px] text-slate-400 mt-0.5">
-                          {c.source} &bull; {new Date(c.lastUpdated).toLocaleDateString()}
-                        </p>
+              return (
+                <Link
+                  key={c.id}
+                  to={`/companies/${c.slug || c.id}`}
+                  className="block group focus-visible:outline-none"
+                >
+                  <SpotlightCard
+                    theme={resolvedTheme}
+                    className="rounded-2xl p-5 h-full transition-transform group-hover:-translate-y-0.5"
+                  >
+                    <div className="flex flex-col justify-between h-full space-y-4">
+                      <div className="space-y-3">
+                        <div className="flex items-start gap-3">
+                          <CompanyLogo company={c} size="md" />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <h2 className="text-base font-bold truncate group-hover:text-indigo-600 dark:group-hover:text-indigo-400">
+                                {c.name}
+                              </h2>
+                              {c.isSample && <Badge variant="amber">Sample data</Badge>}
+                            </div>
+                            <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                              {c.primaryCategory || c.industry}
+                            </p>
+                          </div>
+                        </div>
+
+                        {c.description && (
+                          <p className="text-xs text-slate-600 dark:text-slate-400 line-clamp-2 leading-relaxed">
+                            {c.description}
+                          </p>
+                        )}
+
+                        <div className="flex flex-wrap gap-1.5">
+                          <Badge variant={verifiedCount > 0 ? 'success' : 'neutral'}>
+                            {verifiedCount > 0
+                              ? `${verifiedCount} ${verifiedCount === 1 ? 'college' : 'colleges'} verified`
+                              : '0 verified college records'}
+                          </Badge>
+                          {(c.categories || []).slice(1, 2).map((extraCat) => (
+                            <Badge key={extraCat} variant="neutral">
+                              {extraCat}
+                            </Badge>
+                          ))}
+                        </div>
                       </div>
-                      <span className="inline-flex items-center gap-1 font-semibold text-indigo-600 dark:text-indigo-400">
-                        Insights
-                        <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                      </span>
+
+                      <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2 text-xs">
+                        <div className="flex items-center justify-between gap-2 text-slate-500 dark:text-slate-400">
+                          <span>Years: {yearsText}</span>
+                          {c.website && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                window.open(c.website, '_blank', 'noopener,noreferrer');
+                              }}
+                              className="inline-flex items-center gap-1 text-slate-600 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-400 font-medium"
+                              title={`Visit ${c.name} official website`}
+                            >
+                              Website
+                              <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                            </button>
+                          )}
+                        </div>
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] text-slate-400 truncate">
+                            {c.domain || c.source}
+                          </span>
+                          <span className="inline-flex items-center gap-1 font-semibold text-indigo-600 dark:text-indigo-400">
+                            Company Profile
+                            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                          </span>
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                </SpotlightCard>
-              </Link>
-            ))}
+                  </SpotlightCard>
+                </Link>
+              );
+            })}
           </div>
           <Pagination pagination={pagination} onPageChange={setPage} />
         </>

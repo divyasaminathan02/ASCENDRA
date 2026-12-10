@@ -288,7 +288,12 @@ export async function getStudentReadiness({ userId, collegeId, companyId, target
     User.findById(userId).select('skills targetRoles readinessScore').lean(),
     ResumeReport.findOne({ collegeId, userId }).sort({ createdAt: -1 }).lean(),
     SkillAssessment.find({ collegeId, userId }).sort({ createdAt: -1 }).lean(),
-    companyId ? Company.findOne({ _id: companyId, collegeId }).lean() : null,
+    companyId
+      ? Company.findOne({
+          _id: companyId,
+          $or: [{ collegeId }, { isGlobalCatalog: true }],
+        }).lean()
+      : null,
   ]);
 
   const resumeSkills = (latestResume?.detectedSkills || []).map((s) => s.canonical);
@@ -344,7 +349,12 @@ export async function createSkillAssessment({
   skills = [],
   count = 5,
 }) {
-  const company = companyId ? await Company.findOne({ _id: companyId, collegeId }).lean() : null;
+  const company = companyId
+    ? await Company.findOne({
+        _id: companyId,
+        $or: [{ collegeId }, { isGlobalCatalog: true }],
+      }).lean()
+    : null;
   const focusSkills = normalizeSkillList(
     skills.length ? skills : company?.requiredSkills || ['JavaScript', 'React', 'SQL', 'Trees', 'DBMS']
   ).slice(0, 6);

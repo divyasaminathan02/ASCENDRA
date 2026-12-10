@@ -9,6 +9,7 @@
     "dev": "node --watch src/index.js",
     "start": "node src/index.js",
     "seed": "node src/seeds/seed.js",
+    "seed:companies": "node src/seeds/seedRealWorldIntelligence.js",
     "test": "node --test tests/*.test.js",
     "lint": "eslint src"
   },

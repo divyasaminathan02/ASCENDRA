@@ -1,21 +1,20 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Cell,
-  Pie,
-  PieChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
-import { ArrowLeft, Building2, CheckCircle2, HelpCircle, MessageSquareText } from 'lucide-react';
+  ArrowLeft,
+  Building2,
+  CheckCircle2,
+  ExternalLink,
+  FileCheck2,
+  Globe,
+  HelpCircle,
+  MapPin,
+  MessageSquareText,
+  ShieldCheck,
+} from 'lucide-react';
 import { api } from '@/api/client';
-import { useTheme } from '@/context/ThemeContext';
+import { CompanyLogo } from '@/components/brand/CompanyLogo';
 import {
   Badge,
   Button,
@@ -24,18 +23,71 @@ import {
   CardHeader,
   CardTitle,
   EmptyState,
+  Select,
   SkeletonCard,
   Stepper,
-  Table,
   Tabs,
 } from '@/components/ui';
 
-const PIE_COLORS = ['#4f46e5', '#7c3aed', '#f59e0b', '#10b981', '#06b6d4'];
+const NOT_PUBLISHED = 'Not published by the college.';
+
+function verificationBadgeVariant(status) {
+  if (status === 'VERIFIED') return 'success';
+  if (status === 'PENDING') return 'amber';
+  if (status === 'OUTDATED') return 'warning';
+  return 'neutral';
+}
+
+function formatMetricCount(value) {
+  return value === null || value === undefined ? NOT_PUBLISHED : String(value);
+}
+
+function formatPackageBlock(pkg) {
+  if (!pkg || pkg.compensationType === 'unspecified') {
+    return { headline: NOT_PUBLISHED, details: null };
+  }
+  const unit = pkg.unitLabel || 'LPA';
+  const currency = pkg.currency === 'USD' ? '$' : '₹';
+
+  if (pkg.compensationType === 'monthly_salary' || pkg.compensationType === 'monthly_stipend') {
+    const monthly =
+      pkg.monthlySalary != null
+        ? `${currency}${pkg.monthlySalary.toLocaleString()} / month (${
+            pkg.compensationType === 'monthly_stipend' ? 'Monthly Stipend' : 'Monthly Salary'
+          })`
+        : NOT_PUBLISHED;
+    return { headline: monthly, details: pkg.notes || null };
+  }
+
+  let headline = NOT_PUBLISHED;
+  if (pkg.minCtc != null && pkg.maxCtc != null) {
+    headline =
+      pkg.minCtc === pkg.maxCtc
+        ? `${currency}${pkg.minCtc} ${unit} (Annual CTC)`
+        : `${currency}${pkg.minCtc} – ${pkg.maxCtc} ${unit} (Annual CTC)`;
+  } else if (pkg.maxCtc != null || pkg.minCtc != null) {
+    headline = `${currency}${pkg.maxCtc ?? pkg.minCtc} ${unit} (Annual CTC)`;
+  }
+
+  const breakdownParts = [];
+  if (pkg.fixedPay != null) breakdownParts.push(`Fixed: ${currency}${pkg.fixedPay} ${unit}`);
+  if (pkg.variablePay != null) breakdownParts.push(`Variable: ${currency}${pkg.variablePay} ${unit}`);
+  if (pkg.monthlySalary != null) {
+    breakdownParts.push(`Monthly: ${currency}${pkg.monthlySalary.toLocaleString()}/mo`);
+  }
+  if (pkg.notes) breakdownParts.push(pkg.notes);
+
+  return {
+    headline,
+    details: breakdownParts.length ? breakdownParts.join(' • ') : null,
+  };
+}
 
 export function CompanyDetailPage() {
   const { id } = useParams();
-  const { resolvedTheme } = useTheme();
-  const [activeTab, setActiveTab] = useState('overview');
+  const [activeTab, setActiveTab] = useState('college-records');
+  const [selectedCollegeId, setSelectedCollegeId] = useState('');
+  const [selectedYear, setSelectedYear] = useState('');
 
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['company-detail', id],
@@ -45,8 +97,55 @@ export function CompanyDetailPage() {
     },
   });
 
+  const company = data?.company;
+  const collegeRecords = useMemo(() => data?.collegeRecords || [], [data?.collegeRecords]);
+  const groupedQuestions = data?.groupedQuestions || [];
+  const experiences = data?.experiences || [];
+  const drives = data?.drives || [];
+
+  const uniqueColleges = useMemo(() => {
+    const map = new Map();
+    for (const rec of collegeRecords) {
+      if (rec.college && !map.has(rec.college.id)) {
+        map.set(rec.college.id, rec.college);
+      }
+    }
+    return Array.from(map.values());
+  }, [collegeRecords]);
+
+  useEffect(() => {
+    if (uniqueColleges.length > 0 && !uniqueColleges.some((c) => c.id === selectedCollegeId)) {
+      setSelectedCollegeId(uniqueColleges[0].id);
+    }
+  }, [uniqueColleges, selectedCollegeId]);
+
+  const recordsForSelectedCollege = useMemo(
+    () =>
+      collegeRecords
+        .filter((r) => r.college?.id === selectedCollegeId)
+        .sort((a, b) => b.recruitmentYear - a.recruitmentYear),
+    [collegeRecords, selectedCollegeId]
+  );
+
+  useEffect(() => {
+    if (
+      recordsForSelectedCollege.length > 0 &&
+      !recordsForSelectedCollege.some((r) => String(r.recruitmentYear) === String(selectedYear))
+    ) {
+      setSelectedYear(String(recordsForSelectedCollege[0].recruitmentYear));
+    }
+  }, [recordsForSelectedCollege, selectedYear]);
+
+  const selectedRecord = useMemo(
+    () =>
+      recordsForSelectedCollege.find((r) => String(r.recruitmentYear) === String(selectedYear)) ||
+      recordsForSelectedCollege[0] ||
+      null,
+    [recordsForSelectedCollege, selectedYear]
+  );
+
   if (isLoading) return <SkeletonCard />;
-  if (isError || !data?.company) {
+  if (isError || !company) {
     return (
       <EmptyState
         icon={Building2}
@@ -57,212 +156,482 @@ export function CompanyDetailPage() {
     );
   }
 
-  const { company, groupedQuestions = [], experiences = [] } = data;
+  const verifiedCount = company.verifiedCollegesCount ?? 0;
+  const availableYearsText =
+    (company.availableYears || []).length > 0 ? company.availableYears.join(', ') : NOT_PUBLISHED;
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="space-y-1">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="space-y-2">
           <Link
             to="/companies"
             className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
           >
             <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-            All Companies
+            Company Directory
           </Link>
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">{company.name}</h1>
-            <Badge variant="primary" className="uppercase">
-              {company.tier?.replace('_', ' ')}
-            </Badge>
-            {company.isSample && <Badge variant="amber">Sample data</Badge>}
+
+          <div className="flex items-start gap-4 pt-1">
+            <CompanyLogo company={company} size="lg" />
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
+                  {company.name}
+                </h1>
+                <Badge variant={verifiedCount > 0 ? 'success' : 'neutral'}>
+                  {verifiedCount} {verifiedCount === 1 ? 'college' : 'colleges'} verified
+                </Badge>
+                {company.isSample && <Badge variant="amber">Sample data</Badge>}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                <span>{company.primaryCategory || company.industry}</span>
+                {company.headquarters && (
+                  <>
+                    <span>&bull;</span>
+                    <span className="inline-flex items-center gap-1">
+                      <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
+                      {company.headquarters}
+                    </span>
+                  </>
+                )}
+                <span>&bull;</span>
+                <span>Verified Years: {availableYearsText}</span>
+              </div>
+            </div>
           </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            {company.industry} &bull; Avg {company.averagePackageLpa} LPA &bull; Source: {company.source}{' '}
-            &bull; Updated {new Date(company.lastUpdated).toLocaleDateString()}
-          </p>
         </div>
-        <Link to="/study-plan">
-          <Button>Create Prep Plan</Button>
-        </Link>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {company.website && (
+            <a href={company.website} target="_blank" rel="noopener noreferrer">
+              <Button variant="outline">
+                <Globe className="h-4 w-4" aria-hidden="true" />
+                Official Website
+                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+              </Button>
+            </a>
+          )}
+          <Link to="/study-plan">
+            <Button>Create Prep Plan</Button>
+          </Link>
+        </div>
       </div>
 
       <Tabs
         activeTab={activeTab}
         onChange={setActiveTab}
         tabs={[
-          { id: 'overview', label: 'Overview' },
-          { id: 'eligibility', label: 'Eligibility' },
-          { id: 'rounds', label: 'Hiring Rounds' },
-          { id: 'stats', label: 'Previous-Year Stats' },
-          { id: 'roles', label: 'Most-Hired Roles' },
-          { id: 'questions', label: 'Likely Questions' },
-          { id: 'faqs', label: 'FAQs' },
+          {
+            id: 'college-records',
+            label: `College-Wise Records (${uniqueColleges.length})`,
+          },
+          { id: 'overview', label: 'Company Overview' },
+          { id: 'questions', label: `Likely Questions (${groupedQuestions.length})` },
           { id: 'experiences', label: `Experiences (${experiences.length})` },
+          { id: 'drives', label: `My College Drives (${drives.length})` },
         ]}
       />
 
+      {activeTab === 'college-records' && (
+        <div className="space-y-5">
+          {collegeRecords.length === 0 ? (
+            <EmptyState
+              icon={FileCheck2}
+              title="No college-specific placement records published yet"
+              description={`ASCENDRA has not published verified college recruitment records for ${company.name} yet. Authorized college placement officers can add verified records directly from official campus placement portals.`}
+            />
+          ) : (
+            <>
+              {/* College & Year Selectors */}
+              <Card>
+                <CardContent className="p-5 grid md:grid-cols-3 gap-4 items-end">
+                  <div className="md:col-span-2">
+                    <Select
+                      label="Select College"
+                      aria-label="Select College"
+                      value={selectedCollegeId}
+                      onChange={(e) => setSelectedCollegeId(e.target.value)}
+                      options={uniqueColleges.map((col) => ({
+                        value: col.id,
+                        label: `${col.name} (${col.location})`,
+                      }))}
+                    />
+                  </div>
+                  <Select
+                    label="Recruitment Year"
+                    aria-label="Recruitment Year"
+                    value={selectedYear}
+                    onChange={(e) => setSelectedYear(e.target.value)}
+                    options={recordsForSelectedCollege.map((rec) => ({
+                      value: String(rec.recruitmentYear),
+                      label: `${rec.recruitmentYear} (${rec.academicYear})`,
+                    }))}
+                  />
+                </CardContent>
+              </Card>
+
+              {selectedRecord && (
+                <div className="space-y-5">
+                  {/* College Header + Verification & Source Traceability */}
+                  <Card>
+                    <CardContent className="p-6 space-y-4">
+                      <div className="flex flex-wrap items-start justify-between gap-4">
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h2 className="text-lg font-extrabold">{selectedRecord.college.name}</h2>
+                            <Badge variant={verificationBadgeVariant(selectedRecord.verificationStatus)}>
+                              <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+                              {selectedRecord.verificationStatus}
+                            </Badge>
+                          </div>
+                          <p className="text-xs text-slate-500 dark:text-slate-400">
+                            {selectedRecord.college.location} &bull; Academic Year:{' '}
+                            {selectedRecord.academicYear} (Recruitment Year {selectedRecord.recruitmentYear})
+                          </p>
+                          {selectedRecord.college.website && (
+                            <a
+                              href={selectedRecord.college.website}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline pt-1"
+                            >
+                              Official College Website: {selectedRecord.college.website}
+                              <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                            </a>
+                          )}
+                        </div>
+
+                        {(selectedRecord.sourceUrl || selectedRecord.sourceDocument?.sourceUrl) && (
+                          <a
+                            href={selectedRecord.sourceUrl || selectedRecord.sourceDocument?.sourceUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            <Button size="sm" variant="outline">
+                              Open Official Source
+                              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                            </Button>
+                          </a>
+                        )}
+                      </div>
+
+                      {/* Official Source Traceability Strip */}
+                      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50 p-4 text-xs space-y-1.5">
+                        <p className="font-semibold text-slate-700 dark:text-slate-200">
+                          Source:{' '}
+                          {selectedRecord.sourceDocument?.title ||
+                            selectedRecord.sourceName ||
+                            NOT_PUBLISHED}
+                        </p>
+                        <div className="flex flex-wrap gap-x-4 gap-y-1 text-slate-500 dark:text-slate-400">
+                          <span>
+                            Publication Date:{' '}
+                            {selectedRecord.sourcePublicationDate ||
+                            selectedRecord.sourceDocument?.publicationDate
+                              ? new Date(
+                                  selectedRecord.sourcePublicationDate ||
+                                    selectedRecord.sourceDocument?.publicationDate
+                                ).toLocaleDateString()
+                              : NOT_PUBLISHED}
+                          </span>
+                          <span>
+                            Last Verified:{' '}
+                            {selectedRecord.lastVerifiedAt
+                              ? new Date(selectedRecord.lastVerifiedAt).toLocaleDateString()
+                              : 'Not verified yet'}
+                          </span>
+                        </div>
+                        {selectedRecord.verificationNotes && (
+                          <p className="text-slate-600 dark:text-slate-400">
+                            {selectedRecord.verificationNotes}
+                          </p>
+                        )}
+                      </div>
+                    </CardContent>
+                  </Card>
+
+                  {/* Distinct Recruitment Fact Metrics */}
+                  <Card>
+                    <CardHeader>
+                      <CardTitle>Participation & Selection Facts</CardTitle>
+                    </CardHeader>
+                    <CardContent className="space-y-4">
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                        <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3.5">
+                          <p className="text-[11px] font-semibold text-slate-500">Recruiter Listed</p>
+                          <p className="text-sm font-bold mt-1">
+                            {selectedRecord.recruiterListed ? 'Confirmed' : NOT_PUBLISHED}
+                          </p>
+                        </div>
+                        <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3.5">
+                          <p className="text-[11px] font-semibold text-slate-500">
+                            Campus Drive Confirmed
+                          </p>
+                          <p className="text-sm font-bold mt-1">
+                            {selectedRecord.campusDriveConfirmed ? 'Confirmed' : NOT_PUBLISHED}
+                          </p>
+                        </div>
+                        <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3.5">
+                          <p className="text-[11px] font-semibold text-slate-500">Students Eligible</p>
+                          <p className="text-sm font-bold mt-1">
+                            {formatMetricCount(selectedRecord.studentsEligible)}
+                          </p>
+                        </div>
+                        <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3.5">
+                          <p className="text-[11px] font-semibold text-slate-500">
+                            Students Registered
+                          </p>
+                          <p className="text-sm font-bold mt-1">
+                            {formatMetricCount(selectedRecord.studentsRegistered)}
+                          </p>
+                        </div>
+                        <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3.5">
+                          <p className="text-[11px] font-semibold text-slate-500">Students Appeared</p>
+                          <p className="text-sm font-bold mt-1">
+                            {formatMetricCount(selectedRecord.studentsAppeared)}
+                          </p>
+                        </div>
+                        <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3.5">
+                          <p className="text-[11px] font-semibold text-slate-500">
+                            Students Shortlisted
+                          </p>
+                          <p className="text-sm font-bold mt-1">
+                            {formatMetricCount(selectedRecord.studentsShortlisted)}
+                          </p>
+                        </div>
+                        <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3.5">
+                          <p className="text-[11px] font-semibold text-slate-500">Students Selected</p>
+                          <p className="text-sm font-bold mt-1">
+                            {formatMetricCount(selectedRecord.studentsSelected)}
+                          </p>
+                        </div>
+                        <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3.5">
+                          <p className="text-[11px] font-semibold text-slate-500">Offers Issued</p>
+                          <p className="text-sm font-bold mt-1">
+                            {formatMetricCount(selectedRecord.offersIssued)}
+                          </p>
+                        </div>
+                      </div>
+                    </CardContent>
+                  </Card>
+
+                  {/* Roles & Compensation + Eligibility */}
+                  <div className="grid lg:grid-cols-2 gap-6">
+                    <Card>
+                      <CardHeader>
+                        <CardTitle>Job Roles & Package Details</CardTitle>
+                      </CardHeader>
+                      <CardContent className="space-y-4">
+                        <div className="rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-100 dark:border-indigo-900 p-4">
+                          <p className="text-xs font-semibold text-indigo-700 dark:text-indigo-300">
+                            Record Summary Compensation ({selectedRecord.recruitmentYear})
+                          </p>
+                          {(() => {
+                            const pkg = formatPackageBlock(selectedRecord.packageSummary);
+                            return (
+                              <>
+                                <p className="text-base font-extrabold mt-1">{pkg.headline}</p>
+                                {pkg.details && (
+                                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
+                                    {pkg.details}
+                                  </p>
+                                )}
+                              </>
+                            );
+                          })()}
+                        </div>
+
+                        {(selectedRecord.roles || []).length === 0 ? (
+                          <p className="text-xs text-slate-500 dark:text-slate-400">
+                            Role-wise breakdown: {NOT_PUBLISHED}
+                          </p>
+                        ) : (
+                          <div className="space-y-3">
+                            {selectedRecord.roles.map((r, idx) => {
+                              const rolePkg = formatPackageBlock(r.packageDetails);
+                              return (
+                                <div
+                                  key={r._id || idx}
+                                  className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 space-y-1.5"
+                                >
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <p className="text-sm font-bold">{r.title}</p>
+                                    {r.workMode && r.workMode !== 'unspecified' && (
+                                      <Badge variant="neutral" className="capitalize">
+                                        {r.workMode}
+                                      </Badge>
+                                    )}
+                                  </div>
+                                  <p className="text-xs font-semibold text-indigo-600 dark:text-indigo-400">
+                                    Compensation: {rolePkg.headline}
+                                  </p>
+                                  {rolePkg.details && (
+                                    <p className="text-[11px] text-slate-500">{rolePkg.details}</p>
+                                  )}
+                                  {r.offersForRole != null && (
+                                    <p className="text-[11px] text-slate-500">
+                                      Offers for role: {r.offersForRole}
+                                    </p>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </CardContent>
+                    </Card>
+
+                    <Card>
+                      <CardHeader>
+                        <CardTitle>Eligibility & Branch Criteria</CardTitle>
+                      </CardHeader>
+                      <CardContent className="space-y-4">
+                        <div>
+                          <p className="text-xs font-semibold text-slate-500 uppercase">
+                            Eligible Branches
+                          </p>
+                          {(selectedRecord.eligibleBranches || []).length > 0 ? (
+                            <div className="flex flex-wrap gap-1.5 mt-2">
+                              {selectedRecord.eligibleBranches.map((b) => (
+                                <Badge key={b} variant="primary">
+                                  {b}
+                                </Badge>
+                              ))}
+                            </div>
+                          ) : (
+                            <p className="text-sm text-slate-500 mt-1">{NOT_PUBLISHED}</p>
+                          )}
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-3 text-sm">
+                          <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3">
+                            <p className="text-[11px] font-semibold text-slate-500">Minimum CGPA</p>
+                            <p className="font-bold mt-0.5">
+                              {selectedRecord.eligibility?.minCgpa ?? NOT_PUBLISHED}
+                            </p>
+                          </div>
+                          <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3">
+                            <p className="text-[11px] font-semibold text-slate-500">
+                              Backlog Criteria
+                            </p>
+                            <p className="font-bold mt-0.5">
+                              {selectedRecord.eligibility?.backlogPolicy ||
+                                (selectedRecord.eligibility?.maxBacklogs != null
+                                  ? `Max ${selectedRecord.eligibility.maxBacklogs} active backlogs`
+                                  : NOT_PUBLISHED)}
+                            </p>
+                          </div>
+                          <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3">
+                            <p className="text-[11px] font-semibold text-slate-500">
+                              Graduation Year(s)
+                            </p>
+                            <p className="font-bold mt-0.5">
+                              {(selectedRecord.eligibility?.graduationYears || []).length > 0
+                                ? selectedRecord.eligibility.graduationYears.join(', ')
+                                : String(selectedRecord.recruitmentYear)}
+                            </p>
+                          </div>
+                          <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3">
+                            <p className="text-[11px] font-semibold text-slate-500">
+                              Required Skills
+                            </p>
+                            <p className="font-bold mt-0.5">
+                              {(selectedRecord.eligibility?.requiredSkills || []).length > 0
+                                ? selectedRecord.eligibility.requiredSkills.join(', ')
+                                : NOT_PUBLISHED}
+                            </p>
+                          </div>
+                        </div>
+
+                        {selectedRecord.eligibility?.otherConditions && (
+                          <p className="text-xs text-slate-600 dark:text-slate-400">
+                            Additional conditions: {selectedRecord.eligibility.otherConditions}
+                          </p>
+                        )}
+                      </CardContent>
+                    </Card>
+                  </div>
+
+                  {/* Recruitment Rounds in Exact Documented Order */}
+                  <Card>
+                    <CardHeader>
+                      <CardTitle>Selection Process & Recruitment Rounds</CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                      {(selectedRecord.rounds || []).length === 0 ? (
+                        <p className="text-sm text-slate-500 dark:text-slate-400">
+                          Documented recruitment round sequence: {NOT_PUBLISHED}
+                        </p>
+                      ) : (
+                        <Stepper
+                          currentStep={0}
+                          steps={[...selectedRecord.rounds]
+                            .sort((a, b) => a.order - b.order)
+                            .map((r) => ({
+                              title: `${r.order}. ${r.name}`,
+                              description: [
+                                r.roundType?.replace(/_/g, ' ').toUpperCase(),
+                                r.durationMinutes ? `${r.durationMinutes} mins` : null,
+                                r.mode && r.mode !== 'unspecified' ? r.mode : null,
+                                r.description || null,
+                              ]
+                                .filter(Boolean)
+                                .join(' • '),
+                            }))}
+                        />
+                      )}
+                    </CardContent>
+                  </Card>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
       {activeTab === 'overview' && (
         <Card>
-          <CardContent className="p-6 space-y-4">
+          <CardContent className="p-6 space-y-5">
             <p className="text-sm leading-relaxed text-slate-700 dark:text-slate-300">
-              {company.description || 'Company placement overview.'}
+              {company.description || 'Real-world employer profile.'}
             </p>
-            <div className="grid sm:grid-cols-3 gap-4 pt-2">
+            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
               <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-4">
-                <p className="text-xs font-semibold text-slate-500">Package Range</p>
-                <p className="text-lg font-extrabold mt-1">
-                  {company.packageRange?.minLpa || company.averagePackageLpa} –{' '}
-                  {company.packageRange?.maxLpa || company.averagePackageLpa} LPA
-                </p>
-              </div>
-              <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-4">
-                <p className="text-xs font-semibold text-slate-500">Visited Years</p>
-                <p className="text-lg font-extrabold mt-1">
-                  {(company.visitedYears || []).join(', ') || '—'}
-                </p>
-              </div>
-              <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-4">
-                <p className="text-xs font-semibold text-slate-500">Key Skills</p>
-                <div className="flex flex-wrap gap-1 mt-1.5">
-                  {(company.requiredSkills || []).map((s) => (
-                    <Badge key={s} variant="neutral">
-                      {s}
+                <p className="text-xs font-semibold text-slate-500">Industry Categories</p>
+                <div className="flex flex-wrap gap-1.5 mt-2">
+                  {(company.categories?.length ? company.categories : [company.industry]).map((cat) => (
+                    <Badge key={cat} variant="primary">
+                      {cat}
                     </Badge>
                   ))}
                 </div>
               </div>
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-      {activeTab === 'eligibility' && (
-        <Card>
-          <CardContent className="p-6 grid sm:grid-cols-3 gap-4">
-            <div>
-              <p className="text-xs font-semibold text-slate-500 uppercase">Minimum CGPA</p>
-              <p className="text-2xl font-extrabold mt-1">
-                {company.eligibilitySummary?.minCgpa ?? 6.5}
-              </p>
-            </div>
-            <div>
-              <p className="text-xs font-semibold text-slate-500 uppercase">Max Active Backlogs</p>
-              <p className="text-2xl font-extrabold mt-1">
-                {company.eligibilitySummary?.maxBacklogs ?? 0}
-              </p>
-            </div>
-            <div>
-              <p className="text-xs font-semibold text-slate-500 uppercase">Eligible Branches</p>
-              <div className="flex flex-wrap gap-1.5 mt-2">
-                {(company.eligibilitySummary?.allowedBranches || ['All Branches']).map((b) => (
-                  <Badge key={b} variant="primary">
-                    {b}
-                  </Badge>
-                ))}
+              <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-4">
+                <p className="text-xs font-semibold text-slate-500">Common Technical Skills</p>
+                <div className="flex flex-wrap gap-1 mt-2">
+                  {(company.requiredSkills || []).length > 0 ? (
+                    company.requiredSkills.map((s) => (
+                      <Badge key={s} variant="neutral">
+                        {s}
+                      </Badge>
+                    ))
+                  ) : (
+                    <span className="text-xs text-slate-500">{NOT_PUBLISHED}</span>
+                  )}
+                </div>
+              </div>
+              <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-4">
+                <p className="text-xs font-semibold text-slate-500">Verified Recruitment Summary</p>
+                <p className="text-sm font-bold mt-2">
+                  {verifiedCount} {verifiedCount === 1 ? 'college' : 'colleges'} verified
+                </p>
+                <p className="text-xs text-slate-500 mt-1">Years: {availableYearsText}</p>
               </div>
             </div>
           </CardContent>
         </Card>
-      )}
-
-      {activeTab === 'rounds' && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Typical Hiring Process</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <Stepper
-              currentStep={0}
-              steps={(company.hiringRoundsTemplate || []).map((r) => ({
-                title: r.name,
-                description: `${r.type.toUpperCase()} • ${r.durationMinutes} mins — ${r.summary}`,
-              }))}
-            />
-          </CardContent>
-        </Card>
-      )}
-
-      {activeTab === 'stats' && (
-        <div className="space-y-4">
-          <Card>
-            <CardHeader>
-              <CardTitle>Students Hired Per Year</CardTitle>
-            </CardHeader>
-            <CardContent className="h-72">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={company.yearlyStats || []}>
-                  <CartesianGrid strokeDasharray="3 3" stroke={resolvedTheme === 'dark' ? '#1e293b' : '#e2e8f0'} />
-                  <XAxis dataKey="year" />
-                  <YAxis />
-                  <Tooltip />
-                  <Bar dataKey="studentsHired" name="Students Hired" fill="#4f46e5" radius={[8, 8, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </CardContent>
-          </Card>
-
-          <Table
-            keyField="year"
-            data={company.yearlyStats || []}
-            columns={[
-              { key: 'year', header: 'Year' },
-              { key: 'studentsHired', header: 'Hired' },
-              { key: 'roles', header: 'Roles', render: (row) => (row.roles || []).join(', ') },
-              {
-                key: 'pkg',
-                header: 'Package Range',
-                render: (row) => `${row.minPackageLpa} – ${row.maxPackageLpa} LPA`,
-              },
-            ]}
-          />
-        </div>
-      )}
-
-      {activeTab === 'roles' && (
-        <div className="grid lg:grid-cols-2 gap-6">
-          <Card>
-            <CardHeader>
-              <CardTitle>Most-Hired Roles (Bar)</CardTitle>
-            </CardHeader>
-            <CardContent className="h-72">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={company.mostHiredRoles || []}>
-                  <CartesianGrid strokeDasharray="3 3" stroke={resolvedTheme === 'dark' ? '#1e293b' : '#e2e8f0'} />
-                  <XAxis dataKey="role" tick={{ fontSize: 11 }} />
-                  <YAxis />
-                  <Tooltip />
-                  <Bar dataKey="count" fill="#7c3aed" radius={[8, 8, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader>
-              <CardTitle>Role Share (Donut)</CardTitle>
-            </CardHeader>
-            <CardContent className="h-72">
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={company.mostHiredRoles || []}
-                    dataKey="count"
-                    nameKey="role"
-                    innerRadius={55}
-                    outerRadius={95}
-                    paddingAngle={4}
-                  >
-                    {(company.mostHiredRoles || []).map((entry, idx) => (
-                      <Cell key={entry.role} fill={PIE_COLORS[idx % PIE_COLORS.length]} />
-                    ))}
-                  </Pie>
-                  <Tooltip />
-                </PieChart>
-              </ResponsiveContainer>
-            </CardContent>
-          </Card>
-        </div>
       )}
 
       {activeTab === 'questions' && (
@@ -270,8 +639,8 @@ export function CompanyDetailPage() {
           {groupedQuestions.length === 0 ? (
             <EmptyState
               icon={HelpCircle}
-              title="No likely questions reported yet"
-              description="Questions submitted by students and alumni for this company will appear grouped by round and topic."
+              title="No campus questions reported yet"
+              description="Questions reported by students and alumni for your college will appear grouped by round and topic."
             />
           ) : (
             groupedQuestions.map((group) => (
@@ -321,19 +690,6 @@ export function CompanyDetailPage() {
         </div>
       )}
 
-      {activeTab === 'faqs' && (
-        <div className="space-y-3">
-          {(company.faqs || []).map((faq, idx) => (
-            <Card key={idx}>
-              <CardContent className="p-5 space-y-1">
-                <h3 className="font-bold text-sm">{faq.question}</h3>
-                <p className="text-sm text-slate-600 dark:text-slate-400">{faq.answer}</p>
-              </CardContent>
-            </Card>
-          ))}
-        </div>
-      )}
-
       {activeTab === 'experiences' && (
         <div className="space-y-3">
           {experiences.length === 0 ? (
@@ -358,6 +714,36 @@ export function CompanyDetailPage() {
                     {exp.isSample && <Badge variant="amber">Sample data</Badge>}
                   </div>
                   <p className="text-sm text-slate-700 dark:text-slate-300">{exp.tips}</p>
+                </CardContent>
+              </Card>
+            ))
+          )}
+        </div>
+      )}
+
+      {activeTab === 'drives' && (
+        <div className="space-y-3">
+          {drives.length === 0 ? (
+            <EmptyState
+              icon={Building2}
+              title="No active campus drives in your college"
+              description="Active campus placement drives posted by your college placement cell appear here."
+            />
+          ) : (
+            drives.map((d) => (
+              <Card key={d.id}>
+                <CardContent className="p-5 flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <p className="font-bold text-sm">{d.title}</p>
+                    <p className="text-xs text-slate-500">
+                      {d.role} &bull; {d.packageLpa} LPA &bull; {d.location}
+                    </p>
+                  </div>
+                  <Link to="/drives">
+                    <Button size="sm" variant="outline">
+                      Open Drive Tracker
+                    </Button>
+                  </Link>
                 </CardContent>
               </Card>
             ))
