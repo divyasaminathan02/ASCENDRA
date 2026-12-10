@@ -57,6 +57,12 @@ export function createApp() {
         if (!origin || env.corsOriginList.includes(origin)) {
           return callback(null, true);
         }
+        if (
+          env.NODE_ENV !== 'production' &&
+          /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(origin)
+        ) {
+          return callback(null, true);
+        }
         return callback(new AppError(`Origin ${origin} is not allowed by CORS`, 403, 'CORS_NOT_ALLOWED'));
       },
       credentials: true,

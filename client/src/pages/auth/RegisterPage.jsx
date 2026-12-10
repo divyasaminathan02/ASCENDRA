@@ -24,12 +24,20 @@ export function RegisterPage() {
   const navigate = useNavigate();
   const { toast } = useToast();
 
-  const { data: colleges = [], isLoading: loadingColleges } = useQuery({
+  const {
+    data: colleges = [],
+    isLoading: loadingColleges,
+    isError: collegesError,
+    refetch: refetchColleges,
+  } = useQuery({
     queryKey: ['public-colleges'],
     queryFn: async () => {
       const { data } = await api.get('/auth/colleges');
       return data.data;
     },
+    retry: 3,
+    retryDelay: 800,
+    staleTime: 60_000,
   });
 
   const {
@@ -111,16 +119,30 @@ export function RegisterPage() {
                 {...register('password')}
               />
 
-              <Select
-                label="College"
-                placeholder={loadingColleges ? 'Loading colleges...' : 'Select your college'}
-                error={errors.collegeId?.message}
-                options={colleges.map((c) => ({
-                  value: c.id,
-                  label: `${c.name} (${c.code})`,
-                }))}
-                {...register('collegeId')}
-              />
+              <div>
+                <Select
+                  label="College"
+                  placeholder={loadingColleges ? 'Loading colleges...' : 'Select your college'}
+                  error={errors.collegeId?.message}
+                  options={colleges.map((c) => ({
+                    value: c.id,
+                    label: `${c.name} (${c.code})`,
+                  }))}
+                  {...register('collegeId')}
+                />
+                {collegesError && (
+                  <p className="mt-1.5 text-xs text-rose-600 dark:text-rose-400 flex items-center justify-between gap-2">
+                    <span>Could not load colleges from the server.</span>
+                    <button
+                      type="button"
+                      onClick={() => refetchColleges()}
+                      className="font-semibold underline hover:no-underline"
+                    >
+                      Retry
+                    </button>
+                  </p>
+                )}
+              </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <Select

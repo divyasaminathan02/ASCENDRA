@@ -1,4 +1,5 @@
 import express from 'express';
+import mongoose from 'mongoose';
 import bcrypt from 'bcrypt';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
@@ -49,7 +50,10 @@ const registerSchema = z.object({
   collegeCode: z.string().trim().toUpperCase().optional(),
   role: z.enum(['student', 'alumni']).default('student'),
   department: z.string().trim().max(80).optional().default(''),
-  graduationYear: z.coerce.number().int().min(1990).max(2040).optional(),
+  graduationYear: z.preprocess(
+    (val) => (val === '' || val === null || val === undefined ? undefined : val),
+    z.coerce.number().int().min(1990).max(2040).optional()
+  ),
 });
 
 const loginSchema = z.object({
@@ -124,6 +128,9 @@ router.post('/register', authLimiter, validate({ body: registerSchema }), async 
 
     let college = null;
     if (collegeId) {
+      if (!mongoose.isValidObjectId(collegeId)) {
+        throw Errors.badRequest('Please select a valid active college.');
+      }
       college = await College.findOne({ _id: collegeId, isActive: true });
     } else if (collegeCode) {
       college = await College.findOne({ code: collegeCode.toUpperCase(), isActive: true });

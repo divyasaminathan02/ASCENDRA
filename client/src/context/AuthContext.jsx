@@ -25,7 +25,9 @@ export function AuthProvider({ children }) {
   const clearSession = useCallback(() => {
     setAccessToken(null);
     setUser(null);
-    queryClient.clear();
+    queryClient.removeQueries({
+      predicate: (query) => query.queryKey[0] !== 'public-colleges',
+    });
   }, [queryClient]);
 
   useEffect(() => {
@@ -41,7 +43,10 @@ export function AuthProvider({ children }) {
           applyAuthenticatedUser(data.data.user, data.data.accessToken);
         }
       } catch {
-        if (active) clearSession();
+        if (active) {
+          setAccessToken(null);
+          setUser(null);
+        }
       } finally {
         if (active) setIsInitializing(false);
       }
@@ -50,7 +55,7 @@ export function AuthProvider({ children }) {
     return () => {
       active = false;
     };
-  }, [applyAuthenticatedUser, clearSession]);
+  }, [applyAuthenticatedUser]);
 
   const login = useCallback(
     async (credentials) => {
