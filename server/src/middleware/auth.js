@@ -74,11 +74,55 @@ export function scopeCollege(req, _res, next) {
   if (!req.user) {
     return next(Errors.unauthorized('Authentication required'));
   }
-  if (!req.collegeId && req.user.role !== 'incoming_student') {
+  if (req.user.role === 'superadmin') {
+    req.collegeId = null;
+    req.collegeFilter = {};
+    return next();
+  }
+  const resolvedCollegeId =
+    req.collegeId || req.user.collegeId?._id || req.user.collegeId || null;
+  if (!resolvedCollegeId && req.user.role !== 'incoming_student') {
     return next(Errors.unauthorized('College scope missing'));
   }
-  req.collegeFilter = req.collegeId ? { collegeId: req.collegeId } : {};
+  req.collegeId = resolvedCollegeId;
+  req.collegeFilter = resolvedCollegeId ? { collegeId: resolvedCollegeId } : {};
   return next();
+}
+
+/**
+ * Strict multi-tenant isolation for College Admin routes.
+ * Derives college context strictly from authenticated req.user.collegeId and blocks IDOR attempts
+ * where an admin tampers with collegeId in query/params/body.
+ */
+export function requireCollegeAdminScope(req, _res, next) {
+  if (!req.user) {
+    return next(Errors.unauthorized('Authentication required'));
+  }
+  if (req.user.role === 'admin') {
+    const resolvedCollegeId =
+      req.user.collegeId?._id || req.user.collegeId || req.collegeId || null;
+    if (!resolvedCollegeId) {
+      return next(Errors.forbidden('College Admin account is not bound to an authorized college.'));
+    }
+    const ownCollegeStr = resolvedCollegeId.toString();
+    const supplied =
+      req.params?.collegeId || req.query?.collegeId || req.body?.collegeId || null;
+    if (supplied && String(supplied) !== ownCollegeStr) {
+      return next(
+        Errors.forbidden('Cross-college access is not permitted. You may only manage your authorized college.')
+      );
+    }
+    req.collegeId = resolvedCollegeId;
+    req.collegeFilter = { collegeId: resolvedCollegeId };
+    return next();
+  }
+  if (req.user.role === 'superadmin') {
+    const targetCollegeId = req.query?.collegeId || req.body?.collegeId || req.collegeId || null;
+    req.collegeId = targetCollegeId;
+    req.collegeFilter = targetCollegeId ? { collegeId: targetCollegeId } : {};
+    return next();
+  }
+  return next(Errors.forbidden('Administrator privileges required.'));
 }
 
 export function requireEnrolledCollege(req, _res, next) {

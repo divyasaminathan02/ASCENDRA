@@ -1,7 +1,7 @@
 import express from 'express';
 import multer from 'multer';
 import { z } from 'zod';
-import { requireAuth, requireRole, scopeCollege } from '../middleware/auth.js';
+import { requireAuth, requireCollegeAdminScope, requireRole } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 import {
   Application,
@@ -27,9 +27,14 @@ import {
 import { Errors } from '../utils/AppError.js';
 import { serializeUser } from '../utils/serializeUser.js';
 import { recordAudit } from '../utils/audit.js';
+import { escapeRegex } from '../utils/regex.js';
+import { notifySuperAdmins } from '../utils/notifications.js';
 import { buildPaginationMeta, parsePagination } from '../utils/pagination.js';
 import { buildCsv, parseCsvText } from '../utils/csv.js';
 import { buildRevisionSnapshot, serializePlacementRecord } from '../services/placementIntelligence.service.js';
+import { buildTabularExport } from '../services/adminReports.service.js';
+import { findMatchingGlobalCompany } from '../services/companySync.service.js';
+import { serializeExperience } from '../services/experiences.service.js';
 import {
   evidenceUpload,
   extractPlacementReportData,
@@ -37,13 +42,13 @@ import {
 } from '../services/placementReportParser.service.js';
 
 const router = express.Router();
-router.use(requireAuth, scopeCollege, requireRole('admin', 'superadmin'));
+router.use(requireAuth, requireRole('admin', 'superadmin'), requireCollegeAdminScope);
 
 const csvUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 2 * 1024 * 1024 } });
 
 const updateUserSchema = z.object({
   isActive: z.boolean().optional(),
-  role: z.enum(['student', 'alumni', 'admin']).optional(),
+  role: z.enum(['student', 'alumni']).optional(),
 });
 
 const companySchema = z.object({
@@ -231,34 +236,120 @@ const questionSchema = z.object({
 
 router.get('/overview', async (req, res, next) => {
   try {
+    const cid = req.collegeId;
+    const now = new Date();
     const [
+      collegeDoc,
       studentsCount,
       alumniCount,
+      incomingInterestedCount,
       activeDrivesCount,
       applicationsCount,
       pendingExperiencesCount,
+      approvedExperiencesCount,
       companiesCount,
       questionsCount,
+      placementRecordsCount,
+      verifiedPlacementsCount,
+      pendingPlacementsCount,
+      rejectedPlacementsCount,
+      recruitingCompanyIds,
+      upcomingAssessmentsCount,
+      recentAuditRaw,
     ] = await Promise.all([
+      cid ? College.findById(cid).select('name code placementStatsByYear').lean() : Promise.resolve(null),
       User.countDocuments({ ...req.collegeFilter, role: 'student' }),
       User.countDocuments({ ...req.collegeFilter, role: 'alumni' }),
+      cid
+        ? User.countDocuments({ role: 'incoming_student', interestedCollegeIds: cid, isActive: true })
+        : Promise.resolve(0),
       PlacementDrive.countDocuments({ ...req.collegeFilter, status: { $in: ['open', 'upcoming'] } }),
       Application.countDocuments({ ...req.collegeFilter }),
       InterviewExperience.countDocuments({ ...req.collegeFilter, verificationStatus: 'pending' }),
+      InterviewExperience.countDocuments({ ...req.collegeFilter, verificationStatus: 'approved' }),
       Company.countDocuments({ ...req.collegeFilter }),
       Question.countDocuments({ ...req.collegeFilter }),
+      PlacementRecord.countDocuments({ ...req.collegeFilter, isSample: { $ne: true } }),
+      PlacementRecord.countDocuments({
+        ...req.collegeFilter,
+        isSample: { $ne: true },
+        verificationStatus: 'VERIFIED',
+      }),
+      PlacementRecord.countDocuments({
+        ...req.collegeFilter,
+        isSample: { $ne: true },
+        verificationStatus: 'PENDING',
+      }),
+      PlacementRecord.countDocuments({
+        ...req.collegeFilter,
+        isSample: { $ne: true },
+        verificationStatus: 'REJECTED',
+      }),
+      PlacementRecord.distinct('companyId', { ...req.collegeFilter, isSample: { $ne: true } }),
+      CollegeAssessment.countDocuments({
+        ...req.collegeFilter,
+        scope: 'college',
+        isPublished: true,
+        $or: [{ scheduledAt: { $gte: now } }, { dueAt: { $gte: now } }, { scheduledAt: null }],
+      }),
+      AuditLog.find({ ...req.collegeFilter })
+        .populate('actorId', 'name role')
+        .sort({ createdAt: -1 })
+        .limit(8)
+        .lean(),
     ]);
+
+    const latestStat =
+      Array.isArray(collegeDoc?.placementStatsByYear) && collegeDoc.placementStatsByYear.length
+        ? [...collegeDoc.placementStatsByYear].sort((a, b) => b.year - a.year)[0]
+        : null;
+
+    let totalStudentsPlaced = latestStat?.studentsPlaced ?? null;
+    if (totalStudentsPlaced === null) {
+      const placedAgg = await PlacementRecord.aggregate([
+        {
+          $match: {
+            ...(cid ? { collegeId: cid } : {}),
+            isSample: { $ne: true },
+            verificationStatus: 'VERIFIED',
+            studentsPlaced: { $ne: null },
+          },
+        },
+        { $group: { _id: null, sum: { $sum: '$studentsPlaced' } } },
+      ]);
+      if (placedAgg[0]?.sum > 0) totalStudentsPlaced = placedAgg[0].sum;
+    }
 
     res.json({
       success: true,
       data: {
+        totalRegisteredStudents: studentsCount + alumniCount,
         studentsCount,
+        currentStudentsCount: studentsCount,
         alumniCount,
+        incomingInterestedCount,
         activeDrivesCount,
         applicationsCount,
         pendingExperiencesCount,
+        approvedExperiencesCount,
         companiesCount,
+        recruitingCompaniesCount: recruitingCompanyIds.length,
         questionsCount,
+        placementRecordsCount,
+        verifiedPlacementsCount,
+        pendingPlacementsCount,
+        rejectedPlacementsCount,
+        totalStudentsPlaced,
+        upcomingAssessmentsCount,
+        recentActivity: recentAuditRaw.map((a) => ({
+          id: a._id.toString(),
+          action: a.action,
+          resourceType: a.resourceType,
+          outcome: a.outcome || 'success',
+          actorName: a.actorId?.name || a.actorRole || 'Officer',
+          actorRole: a.actorId?.role || a.actorRole || '',
+          createdAt: a.createdAt,
+        })),
       },
     });
   } catch (err) {
@@ -268,28 +359,121 @@ router.get('/overview', async (req, res, next) => {
 
 router.get('/analytics', async (req, res, next) => {
   try {
-    const [activeUsers, totalUsers, experiencesCount, approvedExperiences, popularCompanies, stageCounts] =
-      await Promise.all([
-        User.countDocuments({ ...req.collegeFilter, isActive: true }),
-        User.countDocuments({ ...req.collegeFilter }),
-        InterviewExperience.countDocuments({ ...req.collegeFilter }),
-        InterviewExperience.countDocuments({ ...req.collegeFilter, verificationStatus: 'approved' }),
-        Application.aggregate([
-          { $match: { collegeId: req.collegeId } },
-          {
-            $group: {
-              _id: '$companyName',
-              applications: { $sum: 1 },
-            },
+    const cid = req.collegeId;
+    const matchCollege = cid ? { collegeId: cid } : {};
+
+    const [
+      activeUsers,
+      totalUsers,
+      experiencesCount,
+      approvedExperiences,
+      popularCompanies,
+      stageCounts,
+      regTrendRaw,
+      deptDistRaw,
+      verificationBreakdownRaw,
+      companyRecruitRaw,
+      collegeDoc,
+    ] = await Promise.all([
+      User.countDocuments({ ...req.collegeFilter, isActive: true }),
+      User.countDocuments({ ...req.collegeFilter }),
+      InterviewExperience.countDocuments({ ...req.collegeFilter }),
+      InterviewExperience.countDocuments({ ...req.collegeFilter, verificationStatus: 'approved' }),
+      Application.aggregate([
+        { $match: matchCollege },
+        { $group: { _id: '$companyName', applications: { $sum: 1 } } },
+        { $sort: { applications: -1 } },
+        { $limit: 6 },
+      ]),
+      Application.aggregate([
+        { $match: matchCollege },
+        { $group: { _id: '$status', count: { $sum: 1 } } },
+      ]),
+      User.aggregate([
+        { $match: { ...matchCollege, role: { $in: ['student', 'alumni'] } } },
+        {
+          $group: {
+            _id: { $dateToString: { format: '%Y-%m', date: '$createdAt' } },
+            students: { $sum: { $cond: [{ $eq: ['$role', 'student'] }, 1, 0] } },
+            alumni: { $sum: { $cond: [{ $eq: ['$role', 'alumni'] }, 1, 0] } },
+            total: { $sum: 1 },
           },
-          { $sort: { applications: -1 } },
-          { $limit: 6 },
-        ]),
-        Application.aggregate([
-          { $match: { collegeId: req.collegeId } },
-          { $group: { _id: '$status', count: { $sum: 1 } } },
-        ]),
-      ]);
+        },
+        { $sort: { _id: 1 } },
+        { $limit: 12 },
+      ]),
+      User.aggregate([
+        { $match: { ...matchCollege, role: 'student', isActive: true } },
+        {
+          $group: {
+            _id: { $ifNull: ['$department', 'Unspecified'] },
+            count: { $sum: 1 },
+          },
+        },
+        { $sort: { count: -1 } },
+        { $limit: 10 },
+      ]),
+      PlacementRecord.aggregate([
+        { $match: { ...matchCollege, isSample: { $ne: true } } },
+        { $group: { _id: '$verificationStatus', count: { $sum: 1 } } },
+      ]),
+      PlacementRecord.aggregate([
+        { $match: { ...matchCollege, isSample: { $ne: true } } },
+        {
+          $group: {
+            _id: '$recruitmentYear',
+            companies: { $addToSet: '$companyId' },
+            recordsCount: { $sum: 1 },
+            placedSum: { $sum: { $ifNull: ['$studentsPlaced', 0] } },
+          },
+        },
+        { $sort: { _id: 1 } },
+      ]),
+      cid ? College.findById(cid).select('placementStatsByYear').lean() : Promise.resolve(null),
+    ]);
+
+    const companySectorAgg = await PlacementRecord.aggregate([
+      { $match: { ...matchCollege, isSample: { $ne: true } } },
+      {
+        $lookup: {
+          from: 'companies',
+          localField: 'companyId',
+          foreignField: '_id',
+          as: 'company',
+        },
+      },
+      { $unwind: { path: '$company', preserveNullAndEmptyArrays: false } },
+      {
+        $group: {
+          _id: { $ifNull: ['$company.primaryCategory', '$company.industry'] },
+          count: { $sum: 1 },
+        },
+      },
+      { $sort: { count: -1 } },
+      { $limit: 8 },
+    ]);
+
+    const yearlyMap = new Map();
+    for (const st of collegeDoc?.placementStatsByYear || []) {
+      yearlyMap.set(st.year, {
+        year: st.year,
+        academicYear: st.academicYear || `${st.year - 1}-${st.year}`,
+        studentsPlaced: st.studentsPlaced ?? 0,
+        companiesCount: st.participatingCompanies ?? 0,
+        averagePackageLpa: st.averagePackageLpa ?? null,
+      });
+    }
+    for (const row of companyRecruitRaw) {
+      const prev = yearlyMap.get(row._id) || {
+        year: row._id,
+        academicYear: `${row._id - 1}-${row._id}`,
+        studentsPlaced: row.placedSum || 0,
+        companiesCount: row.companies.length,
+        averagePackageLpa: null,
+      };
+      if (!prev.companiesCount) prev.companiesCount = row.companies.length;
+      yearlyMap.set(row._id, prev);
+    }
 
     res.json({
       success: true,
@@ -302,6 +486,25 @@ router.get('/analytics', async (req, res, next) => {
           .filter((c) => c._id)
           .map((c) => ({ company: c._id, applications: c.applications })),
         applicationsByStage: stageCounts.map((s) => ({ stage: s._id, count: s.count })),
+        registrationTrends: regTrendRaw.map((r) => ({
+          month: r._id,
+          students: r.students,
+          alumni: r.alumni,
+          total: r.total,
+        })),
+        departmentDistribution: deptDistRaw.map((d) => ({
+          department: d._id || 'Unspecified',
+          count: d.count,
+        })),
+        yearlyPlacements: Array.from(yearlyMap.values()).sort((a, b) => a.year - b.year),
+        companyDistribution: companySectorAgg.map((c) => ({
+          industry: c._id || 'Technology',
+          count: c.count,
+        })),
+        verificationBreakdown: verificationBreakdownRaw.map((v) => ({
+          status: v._id || 'PENDING',
+          count: v.count,
+        })),
       },
     });
   } catch (err) {
@@ -402,12 +605,23 @@ router.patch('/users/:id/status', validate({ body: updateUserSchema }), async (r
   }
 });
 
-// CRUD: Companies
+// CRUD: Companies (College Admins must select global catalog entries and may not duplicate global companies)
 router.post('/companies', validate({ body: companySchema }), async (req, res, next) => {
   try {
+    const globalMatch = await findMatchingGlobalCompany({
+      name: req.body.name,
+      domain: req.body.domain || req.body.website,
+    });
+    if (globalMatch) {
+      throw Errors.conflict(
+        `"${globalMatch.name}" already exists in the global ASCENDRA Company Directory. Please select it from the company catalog instead of creating a duplicate.`
+      );
+    }
+
     const company = await Company.create({
       collegeId: req.collegeId,
       ...req.body,
+      isGlobalCatalog: false,
       source: 'Campus Placement Cell',
       lastUpdated: new Date(),
     });
@@ -1142,6 +1356,16 @@ router.post('/placements', validate({ body: placementRecordSchema }), async (req
       req,
     });
 
+    if (!isVerified) {
+      await notifySuperAdmins({
+        collegeId: req.collegeId,
+        title: `Placement Verification Request: ${company.name}`,
+        message: `${req.user.name} submitted a ${record.academicYear} placement record awaiting Super Admin verification.`,
+        type: 'info',
+        link: '/superadmin/colleges?tab=placements',
+      });
+    }
+
     const populated = await PlacementRecord.findById(record._id)
       .populate('companyId', 'name slug domain primaryCategory industry website logoUrl')
       .populate('sourceDocumentId', 'title sourceUrl verificationStatus academicYear documentType originalFileName fileStoragePath')
@@ -1660,6 +1884,7 @@ router.patch('/college-profile', async (req, res, next) => {
       'placementStatsByYear',
       'programmes',
       'coverImageUrl',
+      'settings',
     ];
     for (const f of fields) {
       if (req.body[f] !== undefined) allowed[f] = req.body[f];
@@ -1793,6 +2018,27 @@ router.post(
         isPublished: true,
       });
 
+      const studentFilter = { collegeId: req.collegeId, role: 'student', isActive: true };
+      if (req.body.allowedDepartments?.length) {
+        studentFilter.department = { $in: req.body.allowedDepartments };
+      }
+      if (req.body.allowedGraduationYears?.length) {
+        studentFilter.graduationYear = { $in: req.body.allowedGraduationYears };
+      }
+      const eligibleStudents = await User.find(studentFilter).select('_id').limit(200).lean();
+      if (eligibleStudents.length) {
+        await Notification.insertMany(
+          eligibleStudents.map((st) => ({
+            collegeId: req.collegeId,
+            userId: st._id,
+            title: `New College Assessment: ${created.title}`,
+            message: `${created.category.toUpperCase()} assessment (${created.durationMinutes} mins) is now open for your batch.`,
+            type: 'assessment',
+            link: '/assessments',
+          }))
+        );
+      }
+
       await recordAudit({
         collegeId: req.collegeId,
         actorId: req.user._id,
@@ -1859,6 +2105,496 @@ router.delete('/assessments/:id', async (req, res, next) => {
     });
     if (!deleted) throw Errors.notFound('Assessment not found in your college.');
     res.json({ success: true, data: { deleted: true } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Phase 4: College-Scoped Student Directory (no sensitive passwordHashes/tokens)
+router.get('/students', async (req, res, next) => {
+  try {
+    const { page, limit, skip } = parsePagination(req.query, 15, 60);
+    const {
+      search,
+      department,
+      degree,
+      admissionYear,
+      graduationYear,
+      currentAcademicYear,
+      status = 'all',
+      sort = 'newest',
+    } = req.query;
+
+    const filter = { ...req.collegeFilter, role: 'student' };
+    if (status === 'active') filter.isActive = true;
+    if (status === 'inactive') filter.isActive = false;
+    if (department && department !== 'all') {
+      filter.department = { $regex: escapeRegex(department), $options: 'i' };
+    }
+    if (degree && degree !== 'all') {
+      filter.degree = { $regex: escapeRegex(degree), $options: 'i' };
+    }
+    if (admissionYear && admissionYear !== 'all') {
+      filter.admissionYear = Number(admissionYear);
+    }
+    if (graduationYear && graduationYear !== 'all') {
+      filter.graduationYear = Number(graduationYear);
+    }
+    if (currentAcademicYear && currentAcademicYear !== 'all') {
+      filter.currentAcademicYear = { $regex: escapeRegex(currentAcademicYear), $options: 'i' };
+    }
+    if (search) {
+      const rx = { $regex: escapeRegex(search), $options: 'i' };
+      filter.$or = [{ name: rx }, { email: rx }, { department: rx }];
+    }
+
+    const sortSpec =
+      sort === 'name_asc'
+        ? { name: 1 }
+        : sort === 'readiness_desc'
+          ? { readinessScore: -1, name: 1 }
+          : sort === 'grad_year_asc'
+            ? { graduationYear: 1, name: 1 }
+            : { createdAt: -1 };
+
+    const [items, total, facetUsers] = await Promise.all([
+      User.find(filter)
+        .select(
+          'name email role userCategory collegeId degree department admissionYear graduationYear currentAcademicYear currentSemester readinessScore cgpa isActive isEmailVerified isSample createdAt'
+        )
+        .sort(sortSpec)
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+      User.countDocuments(filter),
+      User.find({ ...req.collegeFilter, role: 'student' })
+        .select('department degree admissionYear graduationYear currentAcademicYear')
+        .lean(),
+    ]);
+
+    const facets = {
+      departments: Array.from(new Set(facetUsers.map((u) => u.department).filter(Boolean))).sort(),
+      degrees: Array.from(new Set(facetUsers.map((u) => u.degree).filter(Boolean))).sort(),
+      admissionYears: Array.from(new Set(facetUsers.map((u) => u.admissionYear).filter(Boolean))).sort((a, b) => b - a),
+      graduationYears: Array.from(new Set(facetUsers.map((u) => u.graduationYear).filter(Boolean))).sort((a, b) => a - b),
+      academicYears: Array.from(new Set(facetUsers.map((u) => u.currentAcademicYear).filter(Boolean))).sort(),
+    };
+
+    res.json({
+      success: true,
+      data: {
+        items: items.map((u) => ({ ...u, id: u._id.toString() })),
+        pagination: buildPaginationMeta({ page, limit, total }),
+        facets,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Phase 4: College-Scoped Alumni Directory & Association Verification
+router.get('/alumni', async (req, res, next) => {
+  try {
+    const { page, limit, skip } = parsePagination(req.query, 15, 60);
+    const { search, graduationYear, department, openToMentor = 'all', verifiedOnly = 'all' } = req.query;
+
+    const filter = { ...req.collegeFilter, role: 'alumni' };
+    if (graduationYear && graduationYear !== 'all') filter.graduationYear = Number(graduationYear);
+    if (department && department !== 'all') {
+      filter.department = { $regex: escapeRegex(department), $options: 'i' };
+    }
+    if (openToMentor === 'true') filter.isOpenToMentor = true;
+    if (verifiedOnly === 'true') filter.alumniVerified = true;
+    if (verifiedOnly === 'false') filter.alumniVerified = { $ne: true };
+    if (search) {
+      const rx = { $regex: escapeRegex(search), $options: 'i' };
+      filter.$or = [{ name: rx }, { email: rx }, { currentCompany: rx }, { currentJobRole: rx }];
+    }
+
+    const [alumni, total, facetAlumni] = await Promise.all([
+      User.find(filter)
+        .select(
+          'name email role collegeId degree department graduationYear currentCompany currentJobRole isOpenToMentor mentorshipTopics alumniVerified alumniVerifiedAt links isActive createdAt'
+        )
+        .sort({ alumniVerified: -1, createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+      User.countDocuments(filter),
+      User.find({ ...req.collegeFilter, role: 'alumni' })
+        .select('department graduationYear')
+        .lean(),
+    ]);
+
+    const alumniIds = alumni.map((a) => a._id);
+    const expAgg = alumniIds.length
+      ? await InterviewExperience.aggregate([
+          { $match: { authorId: { $in: alumniIds }, ...req.collegeFilter } },
+          {
+            $group: {
+              _id: '$authorId',
+              totalExperiences: { $sum: 1 },
+              approvedExperiences: {
+                $sum: { $cond: [{ $eq: ['$verificationStatus', 'approved'] }, 1, 0] },
+              },
+            },
+          },
+        ])
+      : [];
+    const expMap = new Map(expAgg.map((e) => [e._id.toString(), e]));
+
+    res.json({
+      success: true,
+      data: {
+        items: alumni.map((a) => {
+          const id = a._id.toString();
+          const exp = expMap.get(id) || { totalExperiences: 0, approvedExperiences: 0 };
+          return {
+            ...a,
+            id,
+            linkedin: a.links?.linkedin || '',
+            totalExperiences: exp.totalExperiences,
+            approvedExperiences: exp.approvedExperiences,
+          };
+        }),
+        pagination: buildPaginationMeta({ page, limit, total }),
+        facets: {
+          departments: Array.from(new Set(facetAlumni.map((a) => a.department).filter(Boolean))).sort(),
+          graduationYears: Array.from(
+            new Set(facetAlumni.map((a) => a.graduationYear).filter(Boolean))
+          ).sort((a, b) => b - a),
+        },
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/alumni/:id/verify', async (req, res, next) => {
+  try {
+    const alumni = await User.findOne({ _id: req.params.id, ...req.collegeFilter, role: 'alumni' });
+    if (!alumni) throw Errors.notFound('Alumnus not found in your college.');
+
+    const verified = Boolean(req.body?.alumniVerified ?? true);
+    alumni.alumniVerified = verified;
+    alumni.alumniVerifiedBy = verified ? req.user._id : null;
+    alumni.alumniVerifiedAt = verified ? new Date() : null;
+    await alumni.save();
+
+    await recordAudit({
+      collegeId: req.collegeId,
+      actorId: req.user._id,
+      actorRole: req.user.role,
+      action: verified ? 'ALUMNI_ASSOCIATION_VERIFIED' : 'ALUMNI_ASSOCIATION_UNVERIFIED',
+      resourceType: 'User',
+      resourceId: alumni._id,
+      metadata: { alumniName: alumni.name, graduationYear: alumni.graduationYear },
+      req,
+    });
+
+    res.json({
+      success: true,
+      data: {
+        id: alumni._id.toString(),
+        alumniVerified: alumni.alumniVerified,
+        alumniVerifiedAt: alumni.alumniVerifiedAt,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Phase 4: College-Scoped Interview Experience Queue (cleanly scoped alias)
+router.get('/experiences', async (req, res, next) => {
+  try {
+    const { page, limit, skip } = parsePagination(req.query, 10, 50);
+    const { status = 'pending' } = req.query;
+    const filter = { ...req.collegeFilter };
+    if (status === 'reported') {
+      filter['reports.0'] = { $exists: true };
+    } else if (status !== 'all') {
+      filter.verificationStatus = status;
+    }
+
+    const [items, total] = await Promise.all([
+      InterviewExperience.find(filter)
+        .populate('authorId', 'name role department graduationYear currentCompany currentJobRole isSample')
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+      InterviewExperience.countDocuments(filter),
+    ]);
+
+    res.json({
+      success: true,
+      data: {
+        items: items.map((exp) => serializeExperience(exp, req.user)),
+        pagination: buildPaginationMeta({ page, limit, total }),
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Phase 4: College Admin Notifications
+router.get('/notifications', async (req, res, next) => {
+  try {
+    const items = await Notification.find({ userId: req.user._id })
+      .sort({ createdAt: -1 })
+      .limit(30)
+      .lean();
+    const unreadCount = items.filter((n) => !n.isRead).length;
+    res.json({
+      success: true,
+      data: {
+        items: items.map((n) => ({ ...n, id: n._id.toString() })),
+        unreadCount,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Phase 4: College-Scoped Exports & Reports (CSV & XLSX, audited & tenant-isolated)
+router.get('/reports/:reportType', async (req, res, next) => {
+  try {
+    const { reportType } = req.params;
+    const format = String(req.query.format || 'csv').toLowerCase() === 'xlsx' ? 'xlsx' : 'csv';
+    const cid = req.collegeId;
+    const matchCollege = cid ? { collegeId: cid } : {};
+
+    let columns = [];
+    let rows = [];
+    let sheetName = 'Report';
+
+    if (reportType === 'student_registration') {
+      sheetName = 'Student Registrations';
+      columns = [
+        { key: 'name', header: 'Name' },
+        { key: 'email', header: 'Email' },
+        { key: 'degree', header: 'Degree' },
+        { key: 'department', header: 'Department' },
+        { key: 'admissionYear', header: 'Admission Year' },
+        { key: 'graduationYear', header: 'Graduation Year' },
+        { key: 'currentAcademicYear', header: 'Academic Year' },
+        { key: 'readinessScore', header: 'Readiness Score' },
+        { key: 'status', header: 'Account Status' },
+        { key: 'createdAt', header: 'Registered On' },
+      ];
+      const students = await User.find({ ...req.collegeFilter, role: 'student' })
+        .select('name email degree department admissionYear graduationYear currentAcademicYear readinessScore isActive createdAt')
+        .sort({ createdAt: -1 })
+        .lean();
+      rows = students.map((s) => ({
+        name: s.name,
+        email: s.email,
+        degree: s.degree || 'Not Available',
+        department: s.department || 'Not Available',
+        admissionYear: s.admissionYear ?? 'Not Available',
+        graduationYear: s.graduationYear ?? 'Not Available',
+        currentAcademicYear: s.currentAcademicYear || 'Not Available',
+        readinessScore: s.readinessScore ?? 0,
+        status: s.isActive ? 'Active' : 'Suspended',
+        createdAt: s.createdAt ? new Date(s.createdAt).toISOString().slice(0, 10) : '',
+      }));
+    } else if (reportType === 'department_students') {
+      sheetName = 'Department Students';
+      columns = [
+        { key: 'department', header: 'Department' },
+        { key: 'totalStudents', header: 'Total Students' },
+        { key: 'activeStudents', header: 'Active Students' },
+        { key: 'avgReadiness', header: 'Average Readiness Score' },
+      ];
+      const agg = await User.aggregate([
+        { $match: { ...matchCollege, role: 'student' } },
+        {
+          $group: {
+            _id: { $ifNull: ['$department', 'Unspecified'] },
+            totalStudents: { $sum: 1 },
+            activeStudents: { $sum: { $cond: ['$isActive', 1, 0] } },
+            avgReadiness: { $avg: '$readinessScore' },
+          },
+        },
+        { $sort: { totalStudents: -1 } },
+      ]);
+      rows = agg.map((d) => ({
+        department: d._id || 'Unspecified',
+        totalStudents: d.totalStudents,
+        activeStudents: d.activeStudents,
+        avgReadiness: d.avgReadiness != null ? Number(d.avgReadiness.toFixed(1)) : 0,
+      }));
+    } else if (reportType === 'alumni') {
+      sheetName = 'College Alumni';
+      columns = [
+        { key: 'name', header: 'Name' },
+        { key: 'email', header: 'Email' },
+        { key: 'department', header: 'Department' },
+        { key: 'graduationYear', header: 'Graduation Year' },
+        { key: 'currentCompany', header: 'Current Company' },
+        { key: 'currentJobRole', header: 'Current Role' },
+        { key: 'mentor', header: 'Open to Mentor' },
+        { key: 'verified', header: 'Association Verified' },
+      ];
+      const alumni = await User.find({ ...req.collegeFilter, role: 'alumni' })
+        .select('name email department graduationYear currentCompany currentJobRole isOpenToMentor alumniVerified')
+        .sort({ graduationYear: -1, name: 1 })
+        .lean();
+      rows = alumni.map((a) => ({
+        name: a.name,
+        email: a.email,
+        department: a.department || 'Not Available',
+        graduationYear: a.graduationYear ?? 'Not Available',
+        currentCompany: a.currentCompany || 'Not Available',
+        currentJobRole: a.currentJobRole || 'Not Available',
+        mentor: a.isOpenToMentor ? 'Yes' : 'No',
+        verified: a.alumniVerified ? 'Verified' : 'Unverified',
+      }));
+    } else if (reportType === 'annual_placement') {
+      sheetName = 'Annual Placements';
+      columns = [
+        { key: 'academicYear', header: 'Academic Year' },
+        { key: 'year', header: 'Year' },
+        { key: 'studentsPlaced', header: 'Students Placed' },
+        { key: 'totalOffers', header: 'Total Offers' },
+        { key: 'participatingCompanies', header: 'Recruiting Companies' },
+        { key: 'highestPackageLpa', header: 'Highest CTC (LPA)' },
+        { key: 'averagePackageLpa', header: 'Average CTC (LPA)' },
+        { key: 'medianPackageLpa', header: 'Median CTC (LPA)' },
+      ];
+      const college = cid ? await College.findById(cid).select('placementStatsByYear').lean() : null;
+      rows = (college?.placementStatsByYear || []).map((s) => ({
+        academicYear: s.academicYear,
+        year: s.year,
+        studentsPlaced: s.studentsPlaced,
+        totalOffers: s.totalOffers,
+        participatingCompanies: s.participatingCompanies,
+        highestPackageLpa: s.highestPackageLpa,
+        averagePackageLpa: s.averagePackageLpa,
+        medianPackageLpa: s.medianPackageLpa,
+      }));
+    } else if (reportType === 'company_recruitment') {
+      sheetName = 'Company Recruitment';
+      columns = [
+        { key: 'company', header: 'Company' },
+        { key: 'academicYear', header: 'Academic Year' },
+        { key: 'recruitmentType', header: 'Recruitment Type' },
+        { key: 'roles', header: 'Roles' },
+        { key: 'studentsSelected', header: 'Selected' },
+        { key: 'studentsPlaced', header: 'Placed' },
+        { key: 'offersIssued', header: 'Offers' },
+        { key: 'verificationStatus', header: 'Verification Status' },
+      ];
+      const records = await PlacementRecord.find({ ...req.collegeFilter, isSample: { $ne: true } })
+        .populate('companyId', 'name')
+        .sort({ recruitmentYear: -1 })
+        .lean();
+      rows = records.map((r) => ({
+        company: r.companyId?.name || 'Company',
+        academicYear: r.academicYear,
+        recruitmentType: r.recruitmentType || 'on_campus',
+        roles: (r.roles || []).map((jr) => jr.title).join('; ') || 'Not Available',
+        studentsSelected: r.studentsSelected,
+        studentsPlaced: r.studentsPlaced,
+        offersIssued: r.offersIssued,
+        verificationStatus: r.verificationStatus,
+      }));
+    } else if (reportType === 'department_placement') {
+      sheetName = 'Department Placements';
+      columns = [
+        { key: 'academicYear', header: 'Academic Year' },
+        { key: 'department', header: 'Department' },
+        { key: 'eligibleStudents', header: 'Eligible' },
+        { key: 'studentsPlaced', header: 'Placed' },
+        { key: 'placementPercentage', header: 'Placement %' },
+        { key: 'highestPackageLpa', header: 'Highest LPA' },
+        { key: 'averagePackageLpa', header: 'Average LPA' },
+      ];
+      const college = cid ? await College.findById(cid).select('placementStatsByYear').lean() : null;
+      for (const yr of college?.placementStatsByYear || []) {
+        for (const dep of yr.departmentStats || []) {
+          rows.push({
+            academicYear: yr.academicYear,
+            department: dep.department,
+            eligibleStudents: dep.eligibleStudents,
+            studentsPlaced: dep.studentsPlaced,
+            placementPercentage: dep.placementPercentage,
+            highestPackageLpa: dep.highestPackageLpa,
+            averagePackageLpa: dep.averagePackageLpa,
+          });
+        }
+      }
+    } else if (reportType === 'assessment_participation') {
+      sheetName = 'Assessments';
+      columns = [
+        { key: 'title', header: 'Assessment Title' },
+        { key: 'category', header: 'Category' },
+        { key: 'durationMinutes', header: 'Duration (min)' },
+        { key: 'questionCount', header: 'Questions' },
+        { key: 'attemptsCount', header: 'Attempts' },
+        { key: 'scheduledAt', header: 'Start Date' },
+      ];
+      const items = await CollegeAssessment.find({ ...req.collegeFilter, scope: 'college' })
+        .sort({ createdAt: -1 })
+        .lean();
+      rows = items.map((a) => ({
+        title: a.title,
+        category: a.category,
+        durationMinutes: a.durationMinutes,
+        questionCount: a.questions?.length || 0,
+        attemptsCount: a.attemptsCount || 0,
+        scheduledAt: a.scheduledAt ? new Date(a.scheduledAt).toISOString().slice(0, 10) : 'Anytime',
+      }));
+    } else if (reportType === 'experience_contributions') {
+      sheetName = 'Interview Experiences';
+      columns = [
+        { key: 'companyName', header: 'Company' },
+        { key: 'role', header: 'Role' },
+        { key: 'year', header: 'Year' },
+        { key: 'authorName', header: 'Contributor' },
+        { key: 'authorRole', header: 'Role Type' },
+        { key: 'verificationStatus', header: 'Moderation Status' },
+      ];
+      const exps = await InterviewExperience.find({ ...req.collegeFilter })
+        .populate('authorId', 'name role')
+        .sort({ createdAt: -1 })
+        .lean();
+      rows = exps.map((e) => ({
+        companyName: e.companyName,
+        role: e.role,
+        year: e.year,
+        authorName: e.isAnonymous ? 'Anonymous' : e.authorId?.name || 'Member',
+        authorRole: e.authorId?.role || 'student',
+        verificationStatus: e.verificationStatus,
+      }));
+    } else {
+      throw Errors.badRequest(`Unsupported college report type: ${reportType}`);
+    }
+
+    const exported = await buildTabularExport({ format, sheetName, columns, rows });
+
+    await recordAudit({
+      collegeId: req.collegeId,
+      actorId: req.user._id,
+      actorRole: req.user.role,
+      action: 'ADMIN_REPORT_EXPORTED',
+      resourceType: 'Report',
+      resourceId: reportType,
+      metadata: { reportType, format: exported.extension, rowCount: rows.length },
+      req,
+    });
+
+    res.setHeader('Content-Type', exported.contentType);
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="ascendra-${reportType}.${exported.extension}"`
+    );
+    return res.send(exported.buffer);
   } catch (err) {
     next(err);
   }

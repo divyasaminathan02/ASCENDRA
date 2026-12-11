@@ -10,7 +10,15 @@ import {
   Users,
 } from 'lucide-react';
 import { api, getApiErrorMessage } from '@/api/client';
+import { useSearchParams } from 'react-router-dom';
+import { CompanyLogo } from '@/components/brand/CompanyLogo';
 import { SuperadminPlacementsTab } from '@/components/placements/SuperadminPlacementsTab';
+import { SuperadminOverviewTab, SuperadminReportsTab } from '@/components/superadmin/SuperadminOverviewAndReportsTab';
+import {
+  SuperadminAdminsTab,
+  SuperadminExperiencesTab,
+  SuperadminAuditAndSettingsTab,
+} from '@/components/superadmin/SuperadminUsersAndGovernanceTab';
 import {
   Badge,
   Button,
@@ -24,7 +32,6 @@ import {
   Pagination,
   Select,
   SkeletonCard,
-  Stat,
   Table,
   Tabs,
   useToast,
@@ -34,10 +41,23 @@ export function SuperadminCollegesPage() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
 
-  const [tab, setTab] = useState('colleges');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tab = searchParams.get('tab') || 'overview';
+  const setTab = (next) => {
+    setSearchParams(next === 'overview' ? {} : { tab: next }, { replace: true });
+  };
   const [page, setPage] = useState(1);
   const [collegeSearch, setCollegeSearch] = useState('');
+  const [collegeStateFilter, setCollegeStateFilter] = useState('');
+  const [collegeCityFilter, setCollegeCityFilter] = useState('');
   const [originFilter, setOriginFilter] = useState('all');
+  const [userSearch, setUserSearch] = useState('');
+  const [userCategoryFilter, setUserCategoryFilter] = useState('all');
+  const [userCollegeFilter, setUserCollegeFilter] = useState('all');
+  const [userStatusFilter, setUserStatusFilter] = useState('all');
+  const [userPage, setUserPage] = useState(1);
+  const [confirmUserModal, setConfirmUserModal] = useState(null);
+  const [suspensionReason, setSuspensionReason] = useState('');
   const [dupModalOpen, setDupModalOpen] = useState(false);
   const [collegeModalOpen, setCollegeModalOpen] = useState(false);
   const [adminModalOpen, setAdminModalOpen] = useState(false);
@@ -85,13 +105,22 @@ export function SuperadminCollegesPage() {
   });
 
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ['superadmin-colleges', page, collegeSearch, originFilter],
+    queryKey: [
+      'superadmin-colleges',
+      page,
+      collegeSearch,
+      collegeStateFilter,
+      collegeCityFilter,
+      originFilter,
+    ],
     queryFn: async () => {
       const { data: res } = await api.get('/superadmin/colleges', {
         params: {
           page,
           limit: 12,
           search: collegeSearch || undefined,
+          state: collegeStateFilter || undefined,
+          city: collegeCityFilter || undefined,
           origin: originFilter,
         },
       });
@@ -151,23 +180,31 @@ export function SuperadminCollegesPage() {
     enabled: tab === 'assessments',
   });
 
-  const { data: usersData } = useQuery({
-    queryKey: ['superadmin-users'],
+  const { data: usersResponse } = useQuery({
+    queryKey: [
+      'superadmin-users',
+      userPage,
+      userSearch,
+      userCategoryFilter,
+      userCollegeFilter,
+      userStatusFilter,
+    ],
     queryFn: async () => {
-      const { data: res } = await api.get('/superadmin/users');
-      return res.data.items;
+      const { data: res } = await api.get('/superadmin/users', {
+        params: {
+          page: userPage,
+          limit: 15,
+          search: userSearch || undefined,
+          userCategory: userCategoryFilter !== 'all' ? userCategoryFilter : undefined,
+          collegeId: userCollegeFilter !== 'all' ? userCollegeFilter : undefined,
+          status: userStatusFilter !== 'all' ? userStatusFilter : undefined,
+        },
+      });
+      return res.data;
     },
     enabled: tab === 'users',
   });
-
-  const { data: analyticsData } = useQuery({
-    queryKey: ['superadmin-analytics'],
-    queryFn: async () => {
-      const { data: res } = await api.get('/superadmin/analytics');
-      return res.data;
-    },
-    enabled: tab === 'analytics',
-  });
+  const usersData = usersResponse?.items || [];
 
   const colleges = data?.items || [];
   const pagination = data?.pagination;
@@ -332,20 +369,16 @@ export function SuperadminCollegesPage() {
   });
 
   const toggleUserMutation = useMutation({
-    mutationFn: ({ id, isActive }) => api.patch(`/superadmin/users/${id}`, { isActive }),
+    mutationFn: ({ id, isActive, role, suspensionReason: reason }) =>
+      api.patch(`/superadmin/users/${id}`, { isActive, role, suspensionReason: reason }),
     onSuccess: () => {
+      setConfirmUserModal(null);
+      setSuspensionReason('');
       queryClient.invalidateQueries({ queryKey: ['superadmin-users'] });
-      toast({ title: 'User status updated', type: 'success' });
+      queryClient.invalidateQueries({ queryKey: ['superadmin-audit-logs'] });
+      toast({ title: 'User account updated', type: 'success' });
     },
-  });
-
-  const moderatePostMutation = useMutation({
-    mutationFn: ({ id, moderationStatus }) =>
-      api.patch(`/superadmin/moderation/posts/${id}`, { moderationStatus }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['superadmin-analytics'] });
-      toast({ title: 'Post moderation updated', type: 'success' });
-    },
+    onError: (err) => toast({ title: 'Update failed', description: getApiErrorMessage(err), type: 'error' }),
   });
 
   return (
@@ -386,14 +419,42 @@ export function SuperadminCollegesPage() {
         activeTab={tab}
         onChange={setTab}
         tabs={[
-          { id: 'colleges', label: 'Colleges & Admins', icon: Building2 },
-          { id: 'companies', label: 'Company Directory', icon: ShieldCheck },
-          { id: 'placements', label: 'Placement Verification', icon: ClipboardCheck },
-          { id: 'assessments', label: 'Global Assessments', icon: ClipboardCheck },
+          { id: 'overview', label: 'Global Overview', icon: BarChart3 },
+          { id: 'colleges', label: 'Colleges', icon: Building2 },
+          { id: 'companies', label: 'Companies', icon: ShieldCheck },
           { id: 'users', label: 'Users & Access', icon: Users },
-          { id: 'analytics', label: 'Analytics & Moderation', icon: BarChart3 },
+          { id: 'admins', label: 'College Admins', icon: Users },
+          { id: 'placements', label: 'Placements', icon: ClipboardCheck },
+          { id: 'experiences', label: 'Experiences', icon: ShieldCheck },
+          { id: 'assessments', label: 'Assessments', icon: ClipboardCheck },
+          { id: 'verification', label: 'Verification Centre', icon: ShieldCheck },
+          { id: 'reports', label: 'Reports & Analytics', icon: BarChart3 },
+          { id: 'audit', label: 'Audit Logs', icon: ShieldCheck },
+          { id: 'settings', label: 'Platform Settings', icon: Building2 },
         ]}
       />
+
+      {tab === 'overview' && <SuperadminOverviewTab />}
+      {tab === 'admins' && (
+        <SuperadminAdminsTab
+          colleges={colleges}
+          onOpenCreateAdmin={() => setAdminModalOpen(true)}
+        />
+      )}
+      {tab === 'experiences' && <SuperadminExperiencesTab colleges={colleges} />}
+      {tab === 'verification' && (
+        <SuperadminAuditAndSettingsTab
+          mode="verification"
+          colleges={colleges}
+          onSwitchTab={setTab}
+        />
+      )}
+      {tab === 'reports' && <SuperadminReportsTab />}
+      {tab === 'audit' && <SuperadminAuditAndSettingsTab mode="audit" colleges={colleges} />}
+      {tab === 'notifications' && (
+        <SuperadminAuditAndSettingsTab mode="notifications" colleges={colleges} />
+      )}
+      {tab === 'settings' && <SuperadminAuditAndSettingsTab mode="settings" colleges={colleges} />}
 
       {tab === 'colleges' && (
         <div className="space-y-6">
@@ -406,6 +467,24 @@ export function SuperadminCollegesPage() {
                 setPage(1);
               }}
               className="sm:max-w-xs"
+            />
+            <Input
+              placeholder="State filter..."
+              value={collegeStateFilter}
+              onChange={(e) => {
+                setCollegeStateFilter(e.target.value);
+                setPage(1);
+              }}
+              className="sm:w-40"
+            />
+            <Input
+              placeholder="City filter..."
+              value={collegeCityFilter}
+              onChange={(e) => {
+                setCollegeCityFilter(e.target.value);
+                setPage(1);
+              }}
+              className="sm:w-40"
             />
             <Select
               value={originFilter}
@@ -615,11 +694,14 @@ export function SuperadminCollegesPage() {
                 key: 'name',
                 header: 'Company',
                 render: (row) => (
-                  <div>
-                    <p className="font-semibold">{row.name}</p>
-                    <p className="text-[11px] text-slate-400">
-                      {row.domain || 'No domain'} {row.headquarters ? `• ${row.headquarters}` : ''}
-                    </p>
+                  <div className="flex items-center gap-2.5">
+                    <CompanyLogo company={row} size="sm" />
+                    <div>
+                      <p className="font-semibold">{row.name}</p>
+                      <p className="text-[11px] text-slate-400">
+                        {row.domain || 'No domain'} {row.headquarters ? `• ${row.headquarters}` : ''}
+                      </p>
+                    </div>
                   </div>
                 ),
               },
@@ -759,75 +841,175 @@ export function SuperadminCollegesPage() {
       )}
 
       {tab === 'users' && (
-        <Table
-          data={usersData || []}
-          columns={[
-            { key: 'name', header: 'Name' },
-            { key: 'email', header: 'Email' },
-            { key: 'role', header: 'Category / Role', render: (r) => <Badge variant="amber">{r.role}</Badge> },
-            { key: 'college', header: 'College', render: (r) => r.college?.name || 'Incoming Explorer' },
-            {
-              key: 'active',
-              header: 'Access',
-              render: (r) => (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => toggleUserMutation.mutate({ id: r.id, isActive: !r.isActive })}
-                >
-                  {r.isActive ? 'Active' : 'Suspended'}
-                </Button>
-              ),
-            },
-          ]}
-        />
-      )}
-
-      {tab === 'analytics' && analyticsData && (
-        <div className="space-y-6">
-          <div className="grid sm:grid-cols-4 gap-4">
-            <Stat label="Colleges" value={analyticsData.totals?.collegesCount || 0} />
-            <Stat label="Employers" value={analyticsData.totals?.companiesCount || 0} />
-            <Stat label="Verified Records" value={analyticsData.totals?.recordsCount || 0} />
-            <Stat label="Community Posts" value={analyticsData.totals?.postsCount || 0} />
+        <div className="space-y-4">
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <Input
+              aria-label="Search users"
+              placeholder="Search name or email..."
+              value={userSearch}
+              onChange={(e) => {
+                setUserSearch(e.target.value);
+                setUserPage(1);
+              }}
+            />
+            <Select
+              aria-label="Filter user category"
+              value={userCategoryFilter}
+              onChange={(e) => {
+                setUserCategoryFilter(e.target.value);
+                setUserPage(1);
+              }}
+              options={[
+                { value: 'all', label: 'All Categories' },
+                { value: 'incoming_student', label: 'Incoming Student' },
+                { value: 'student', label: 'Current Student' },
+                { value: 'alumni', label: 'Alumni' },
+                { value: 'admin', label: 'College Admin' },
+                { value: 'superadmin', label: 'Super Admin' },
+              ]}
+            />
+            <Select
+              aria-label="Filter user college"
+              value={userCollegeFilter}
+              onChange={(e) => {
+                setUserCollegeFilter(e.target.value);
+                setUserPage(1);
+              }}
+              options={[
+                { value: 'all', label: 'All Colleges' },
+                ...colleges.map((c) => ({ value: c.id, label: c.name })),
+              ]}
+            />
+            <Select
+              aria-label="Filter account status"
+              value={userStatusFilter}
+              onChange={(e) => {
+                setUserStatusFilter(e.target.value);
+                setUserPage(1);
+              }}
+              options={[
+                { value: 'all', label: 'All Statuses' },
+                { value: 'active', label: 'Active' },
+                { value: 'suspended', label: 'Suspended' },
+              ]}
+            />
           </div>
 
-          <Card>
-            <CardHeader>
-              <CardTitle>Community Content Moderation</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              {analyticsData.recentPosts?.map((p) => (
-                <div
-                  key={p.id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#D5C4A1]/15 p-3 text-xs"
-                >
+          <Table
+            data={usersData || []}
+            columns={[
+              {
+                key: 'name',
+                header: 'User',
+                render: (r) => (
                   <div>
-                    <p className="font-bold">{p.title}</p>
-                    <p className="text-[#82715D]">
-                      By {p.author?.name || 'Member'} • Status: {p.moderationStatus}
-                    </p>
+                    <p className="font-semibold">{r.name}</p>
+                    <p className="text-xs text-slate-500">{r.email}</p>
                   </div>
-                  <div className="flex gap-2">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() =>
-                        moderatePostMutation.mutate({
-                          id: p.id,
-                          moderationStatus: p.moderationStatus === 'removed' ? 'active' : 'removed',
-                        })
-                      }
-                    >
-                      {p.moderationStatus === 'removed' ? 'Restore' : 'Remove'}
-                    </Button>
-                  </div>
-                </div>
-              ))}
-            </CardContent>
-          </Card>
+                ),
+              },
+              {
+                key: 'role',
+                header: 'Category / Role',
+                render: (r) => (
+                  <Select
+                    aria-label={`Change role for ${r.name}`}
+                    value={r.role}
+                    onChange={(e) => toggleUserMutation.mutate({ id: r.id, role: e.target.value })}
+                    options={[
+                      { value: 'incoming_student', label: 'Incoming Student' },
+                      { value: 'student', label: 'Current Student' },
+                      { value: 'alumni', label: 'Alumni' },
+                      { value: 'admin', label: 'College Admin' },
+                      { value: 'superadmin', label: 'Super Admin' },
+                    ]}
+                  />
+                ),
+              },
+              {
+                key: 'college',
+                header: 'College',
+                render: (r) => r.college?.name || 'Incoming Explorer',
+              },
+              {
+                key: 'status',
+                header: 'Status',
+                render: (r) => (
+                  <Badge variant={r.isActive ? 'success' : 'danger'}>
+                    {r.isActive ? 'Active' : 'Suspended'}
+                  </Badge>
+                ),
+              },
+              {
+                key: 'active',
+                header: 'Access',
+                render: (r) => (
+                  <Button
+                    size="sm"
+                    variant={r.isActive ? 'danger' : 'outline'}
+                    onClick={() => {
+                      setConfirmUserModal(r);
+                      setSuspensionReason(r.suspensionReason || '');
+                    }}
+                  >
+                    {r.isActive ? 'Suspend' : 'Reactivate'}
+                  </Button>
+                ),
+              },
+            ]}
+          />
+          {usersResponse?.pagination && (
+            <Pagination pagination={usersResponse.pagination} onPageChange={setUserPage} />
+          )}
         </div>
       )}
+
+      {tab === 'analytics' && <SuperadminOverviewTab />}
+
+      <Modal
+        open={Boolean(confirmUserModal)}
+        onClose={() => setConfirmUserModal(null)}
+        title={confirmUserModal?.isActive ? 'Confirm User Suspension' : 'Confirm User Reactivation'}
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!confirmUserModal) return;
+            toggleUserMutation.mutate({
+              id: confirmUserModal.id,
+              isActive: !confirmUserModal.isActive,
+              suspensionReason,
+            });
+          }}
+          className="space-y-4"
+        >
+          <p className="text-sm text-slate-600 dark:text-slate-300">
+            {confirmUserModal?.isActive
+              ? `Suspend access for ${confirmUserModal?.name} (${confirmUserModal?.email})? They will no longer be able to sign in.`
+              : `Restore platform access for ${confirmUserModal?.name} (${confirmUserModal?.email})?`}
+          </p>
+          {confirmUserModal?.isActive && (
+            <Input
+              label="Suspension reason (recorded in audit log)"
+              value={suspensionReason}
+              onChange={(e) => setSuspensionReason(e.target.value)}
+              placeholder="Policy compliance review"
+            />
+          )}
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setConfirmUserModal(null)}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              variant={confirmUserModal?.isActive ? 'danger' : 'primary'}
+              loading={toggleUserMutation.isPending}
+            >
+              Confirm {confirmUserModal?.isActive ? 'Suspend' : 'Reactivate'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
 
       {/* Modals */}
       <Modal open={collegeModalOpen} onClose={() => setCollegeModalOpen(false)} title="Onboard Approved College">

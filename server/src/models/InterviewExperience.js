@@ -81,12 +81,22 @@ const interviewExperienceSchema = new mongoose.Schema(
     },
     verificationStatus: {
       type: String,
-      enum: ['pending', 'approved', 'rejected'],
+      enum: ['pending', 'approved', 'rejected', 'correction_requested'],
       default: 'pending',
       index: true,
     },
     moderationNote: { type: String, trim: true, maxlength: 500, default: '' },
     verifiedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    reviewHistory: [
+      {
+        action: { type: String, trim: true, required: true },
+        moderatorId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+        moderatorRole: { type: String, trim: true, default: '' },
+        reason: { type: String, trim: true, maxlength: 500, default: '' },
+        reviewedAt: { type: Date, default: Date.now },
+        _id: false,
+      },
+    ],
     upvotes: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
     bookmarks: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
     comments: { type: [commentSchema], default: [] },

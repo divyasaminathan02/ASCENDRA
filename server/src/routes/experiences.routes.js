@@ -7,6 +7,7 @@ import { Errors } from '../utils/AppError.js';
 import { escapeRegex } from '../utils/regex.js';
 import { buildPaginationMeta, parsePagination } from '../utils/pagination.js';
 import { recordAudit } from '../utils/audit.js';
+import { notifyCollegeAdmins, notifySuperAdmins } from '../utils/notifications.js';
 import {
   applyModerationDecision,
   serializeExperience,
@@ -56,7 +57,7 @@ const reportSchema = z.object({
 });
 
 const moderateSchema = z.object({
-  action: z.enum(['approve', 'reject', 'edit']),
+  action: z.enum(['approve', 'reject', 'edit', 'request_correction']),
   reason: z.string().trim().max(500).optional().default(''),
   updates: editExperienceSchema.optional(),
 });
@@ -268,6 +269,15 @@ router.post('/', requireEnrolledCollege, requireRole('student', 'alumni', 'admin
       'name role department graduationYear isSample'
     );
 
+    if (!isAdmin && req.collegeId) {
+      await notifyCollegeAdmins(req.collegeId, {
+        title: `New Interview Experience: ${req.body.companyName}`,
+        message: `${req.user.name} submitted a ${req.body.role} story awaiting moderation review.`,
+        type: 'moderation_result',
+        link: '/admin/college?tab=moderation',
+      });
+    }
+
     res.status(201).json({
       success: true,
       data: serializeExperience(populated, req.user),
@@ -340,6 +350,7 @@ router.patch(
         experience: exp,
         action: req.body.action,
         moderatorId: req.user._id,
+        moderatorRole: req.user.role,
         reason: req.body.reason,
         updates: req.body.updates,
       });
@@ -367,7 +378,9 @@ router.patch(
               ? `Your ${exp.role} experience was approved${exp.isVerifiedPost ? ' with a Verified Alumni badge' : ''}.`
               : req.body.action === 'reject'
                 ? `Your ${exp.role} experience was not approved.${req.body.reason ? ` Reason: ${req.body.reason}` : ''}`
-                : `An officer updated your ${exp.role} story.${req.body.reason ? ` Note: ${req.body.reason}` : ''}`,
+                : req.body.action === 'request_correction'
+                  ? `Correction requested on your ${exp.role} experience.${req.body.reason ? ` Feedback: ${req.body.reason}` : ''}`
+                  : `An officer updated your ${exp.role} story.${req.body.reason ? ` Note: ${req.body.reason}` : ''}`,
           type: 'moderation_result',
           link: '/experiences',
         });
@@ -459,6 +472,14 @@ router.post('/:id/report', validate({ body: reportSchema }), async (req, res, ne
       reason: req.body.reason,
     });
     await exp.save();
+
+    await notifySuperAdmins({
+      collegeId: exp.collegeId,
+      title: `Reported Experience: ${exp.companyName}`,
+      message: `${req.user.name} reported an interview experience (${req.body.reason}).`,
+      type: 'warning',
+      link: '/superadmin/colleges?tab=experiences',
+    });
 
     res.status(201).json({
       success: true,

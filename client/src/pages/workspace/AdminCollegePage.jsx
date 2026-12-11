@@ -1,22 +1,12 @@
 import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
 import {
   CheckCircle2,
   Download,
   FileSpreadsheet,
   Plus,
-  ShieldCheck,
   Trash2,
-  Users,
   XCircle,
 } from 'lucide-react';
 import { api, getApiErrorMessage } from '@/api/client';
@@ -36,7 +26,6 @@ import {
   Pagination,
   Select,
   SkeletonCard,
-  Stat,
   Table,
   Tabs,
   useToast,
@@ -46,6 +35,14 @@ import {
   AdminCollegeProfileTab,
   AdminDepartmentsTab,
 } from './AdminCollegeTabs';
+import { CompanyLogo } from '@/components/brand/CompanyLogo';
+import { CollegeOverviewTab } from '@/components/admin/CollegeOverviewTab';
+import { CollegeStudentsTab, CollegeAlumniTab } from '@/components/admin/CollegeStudentsAlumniTab';
+import {
+  CollegeNotificationsTab,
+  CollegeReportsTab,
+  CollegeSettingsTab,
+} from '@/components/admin/CollegeReportsAndSettingsTab';
 
 export function AdminCollegePage() {
   const { user } = useAuth();
@@ -53,7 +50,11 @@ export function AdminCollegePage() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
 
-  const [tab, setTab] = useState('overview');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tab = searchParams.get('tab') || 'overview';
+  const setTab = (next) => {
+    setSearchParams(next === 'overview' ? {} : { tab: next }, { replace: true });
+  };
   const [usersPage, setUsersPage] = useState(1);
   const [modPage, setModPage] = useState(1);
   const [modStatus, setModStatus] = useState('pending');
@@ -350,53 +351,41 @@ export function AdminCollegePage() {
         activeTab={tab}
         onChange={setTab}
         tabs={[
-          { id: 'overview', label: 'Analytics' },
-          { id: 'college-profile', label: 'College Profile & Stats' },
-          { id: 'departments', label: 'Departments' },
-          { id: 'assessments', label: 'Assessments' },
-          { id: 'moderation', label: `Moderation (${overview?.pendingExperiencesCount ?? 0})` },
-          { id: 'placement-records', label: 'Verified Records' },
+          { id: 'overview', label: 'Overview' },
+          { id: 'students', label: 'Students' },
+          { id: 'alumni', label: 'Alumni' },
+          { id: 'placement-records', label: 'Placements' },
           { id: 'catalog', label: 'Companies & Questions' },
+          { id: 'assessments', label: 'Assessments' },
+          { id: 'moderation', label: `Experiences (${overview?.pendingExperiencesCount ?? 0})` },
+          { id: 'college-profile', label: 'College Profile' },
+          { id: 'departments', label: 'Departments' },
+          { id: 'reports', label: 'Reports' },
+          { id: 'notifications', label: 'Notifications' },
           { id: 'import', label: 'CSV Import' },
           { id: 'users', label: 'Users' },
           { id: 'audit', label: 'Audit Logs' },
+          { id: 'settings', label: 'Settings' },
         ]}
       />
 
       {tab === 'college-profile' && <AdminCollegeProfileTab />}
       {tab === 'departments' && <AdminDepartmentsTab />}
       {tab === 'assessments' && <AdminAssessmentsTab />}
+      {tab === 'students' && <CollegeStudentsTab />}
+      {tab === 'alumni' && <CollegeAlumniTab />}
+      {tab === 'reports' && <CollegeReportsTab />}
+      {tab === 'notifications' && <CollegeNotificationsTab />}
+      {tab === 'settings' && <CollegeSettingsTab />}
 
       {tab === 'overview' && (
-        <div className="space-y-6">
-          {loadingOverview ? (
-            <SkeletonCard />
-          ) : (
-            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              <Stat label="Active Users" value={analytics?.activeUsers ?? 0} icon={Users} />
-              <Stat label="Total Submissions" value={analytics?.submissionsTotal ?? 0} icon={ShieldCheck} />
-              <Stat label="Companies" value={overview?.companiesCount ?? 0} />
-              <Stat label="Questions Bank" value={overview?.questionsCount ?? 0} />
-            </div>
-          )}
-
-          <Card>
-            <CardHeader>
-              <CardTitle>Popular Companies by Applications</CardTitle>
-            </CardHeader>
-            <CardContent className="h-72">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={analytics?.popularCompanies || []}>
-                  <CartesianGrid strokeDasharray="3 3" stroke={resolvedTheme === 'dark' ? '#1e293b' : '#e2e8f0'} />
-                  <XAxis dataKey="company" tick={{ fontSize: 11 }} />
-                  <YAxis allowDecimals={false} />
-                  <Tooltip />
-                  <Bar dataKey="applications" fill="#4f46e5" radius={[8, 8, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </CardContent>
-          </Card>
-        </div>
+        <CollegeOverviewTab
+          overview={overview}
+          analytics={analytics}
+          loadingOverview={loadingOverview}
+          resolvedTheme={resolvedTheme}
+          onSwitchTab={setTab}
+        />
       )}
 
       {tab === 'moderation' && (
@@ -411,6 +400,7 @@ export function AdminCollegePage() {
               }}
               options={[
                 { value: 'pending', label: 'Pending Review' },
+                { value: 'correction_requested', label: 'Correction Requested' },
                 { value: 'reported', label: 'Reported Posts' },
                 { value: 'approved', label: 'Approved' },
                 { value: 'rejected', label: 'Rejected' },
@@ -438,8 +428,54 @@ export function AdminCollegePage() {
                         </div>
                         <p className="text-xs text-slate-500">
                           Author: {exp.author?.name} ({exp.author?.role})
+                          {exp.graduationYear ? ` • Batch ${exp.graduationYear}` : ''}
+                          {exp.interviewYear ? ` • Interview ${exp.interviewYear}` : ''}
                         </p>
-                        <p className="text-sm text-slate-700 dark:text-slate-300">{exp.tips}</p>
+                        {exp.tips && (
+                          <p className="text-sm text-slate-700 dark:text-slate-300">{exp.tips}</p>
+                        )}
+                        {(exp.technicalQuestions?.length > 0 ||
+                          exp.codingProblems?.length > 0 ||
+                          exp.aptitudeQuestions?.length > 0 ||
+                          exp.hrQuestions?.length > 0) && (
+                          <div className="mt-2 space-y-1 rounded-xl bg-slate-50 dark:bg-slate-800/40 p-2.5 text-xs">
+                            {exp.technicalQuestions?.length > 0 && (
+                              <p>
+                                <strong>Technical:</strong> {exp.technicalQuestions.join(' | ')}
+                              </p>
+                            )}
+                            {exp.codingProblems?.length > 0 && (
+                              <p>
+                                <strong>Coding:</strong> {exp.codingProblems.join(' | ')}
+                              </p>
+                            )}
+                            {exp.aptitudeQuestions?.length > 0 && (
+                              <p>
+                                <strong>Aptitude:</strong> {exp.aptitudeQuestions.join(' | ')}
+                              </p>
+                            )}
+                            {exp.hrQuestions?.length > 0 && (
+                              <p>
+                                <strong>HR:</strong> {exp.hrQuestions.join(' | ')}
+                              </p>
+                            )}
+                          </div>
+                        )}
+                        {exp.supportingDocumentUrl && (
+                          <a
+                            href={exp.supportingDocumentUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-block text-xs text-indigo-600 dark:text-indigo-400 underline mt-1"
+                          >
+                            View supporting document
+                          </a>
+                        )}
+                        {exp.moderationNote && (
+                          <p className="text-xs text-amber-600 dark:text-amber-400 mt-1">
+                            Last review note: {exp.moderationNote}
+                          </p>
+                        )}
                       </div>
                       <div className="flex gap-2">
                         <Button
@@ -462,6 +498,16 @@ export function AdminCollegePage() {
                         >
                           <XCircle className="h-4 w-4" aria-hidden="true" />
                           Reject
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setModerateTarget({ exp, action: 'request_correction' });
+                            setModerateReason('Please clarify selection round details or questions.');
+                          }}
+                        >
+                          Request Correction
                         </Button>
                       </div>
                     </CardContent>
@@ -761,6 +807,7 @@ export function AdminCollegePage() {
                       >
                         <div className="space-y-1">
                           <div className="flex flex-wrap items-center gap-2">
+                            <CompanyLogo company={rec.companyId} size="sm" />
                             <span className="font-bold text-sm">{rec.companyId?.name}</span>
                             <Badge variant="neutral">{rec.recruitmentYear}</Badge>
                             <Badge
@@ -828,6 +875,9 @@ export function AdminCollegePage() {
           <Card>
             <CardHeader>
               <CardTitle>Add Company</CardTitle>
+              <p className="text-xs text-slate-500">
+                Global company duplicates by name or domain are blocked automatically. Use Placements to link existing global employers.
+              </p>
             </CardHeader>
             <CardContent className="space-y-4">
               <form
@@ -879,9 +929,12 @@ export function AdminCollegePage() {
               <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-64 overflow-y-auto pt-2">
                 {(companiesData?.items || []).map((c) => (
                   <div key={c.id} className="py-2 flex items-center justify-between text-xs">
-                    <span className="font-semibold">
-                      {c.name} {c.isGlobalCatalog ? '(Global Directory)' : `(${c.averagePackageLpa} LPA)`}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <CompanyLogo company={c} size="sm" />
+                      <span className="font-semibold">
+                        {c.name} {c.isGlobalCatalog ? '(Global Directory)' : `(${c.averagePackageLpa} LPA)`}
+                      </span>
+                    </div>
                     {!c.isGlobalCatalog && (
                       <button
                         type="button"
@@ -1072,7 +1125,6 @@ export function AdminCollegePage() {
                           options={[
                             { value: 'student', label: 'student' },
                             { value: 'alumni', label: 'alumni' },
-                            { value: 'admin', label: 'admin' },
                           ]}
                         />
                       ),
@@ -1138,7 +1190,11 @@ export function AdminCollegePage() {
         open={Boolean(moderateTarget)}
         onClose={() => setModerateTarget(null)}
         title={
-          moderateTarget?.action === 'approve' ? 'Approve Interview Story' : 'Reject Interview Story'
+          moderateTarget?.action === 'approve'
+            ? 'Approve Interview Story'
+            : moderateTarget?.action === 'request_correction'
+              ? 'Request Correction on Interview Story'
+              : 'Reject Interview Story'
         }
       >
         <form

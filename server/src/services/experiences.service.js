@@ -66,14 +66,21 @@ export function serializeExperience(expDoc, viewer) {
   };
 }
 
-export function applyModerationDecision({ experience, action, moderatorId, reason = '', updates = {} }) {
-  if (!['approve', 'reject', 'edit'].includes(action)) {
+export function applyModerationDecision({
+  experience,
+  action,
+  moderatorId,
+  moderatorRole = '',
+  reason = '',
+  updates = {},
+}) {
+  if (!['approve', 'reject', 'edit', 'request_correction'].includes(action)) {
     throw new Error(`Unsupported moderation action: ${action}`);
   }
 
   const authorRole = experience.authorId?.role || 'student';
 
-  if (action === 'edit' || Object.keys(updates).length > 0) {
+  if (action === 'edit' && Object.keys(updates).length > 0) {
     if (updates.companyName !== undefined) experience.companyName = updates.companyName;
     if (updates.role !== undefined) experience.role = updates.role;
     if (updates.tips !== undefined) experience.tips = updates.tips;
@@ -91,11 +98,25 @@ export function applyModerationDecision({ experience, action, moderatorId, reaso
     experience.isVerifiedPost = false;
     experience.contributionType = 'community';
     experience.verifiedBy = moderatorId;
+  } else if (action === 'request_correction') {
+    experience.verificationStatus = 'correction_requested';
+    experience.isVerifiedPost = false;
+    experience.verifiedBy = moderatorId;
   }
 
   if (reason) {
     experience.moderationNote = reason;
   }
+  if (!Array.isArray(experience.reviewHistory)) {
+    experience.reviewHistory = [];
+  }
+  experience.reviewHistory.push({
+    action,
+    moderatorId,
+    moderatorRole,
+    reason: reason || `Moderation action: ${action}`,
+    reviewedAt: new Date(),
+  });
   experience.lastUpdated = new Date();
   return experience;
 }

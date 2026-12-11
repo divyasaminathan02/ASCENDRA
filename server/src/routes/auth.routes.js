@@ -3,8 +3,9 @@ import mongoose from 'mongoose';
 import bcrypt from 'bcrypt';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
-import { College, Notification, User } from '../models/index.js';
+import { College, Notification, getPlatformSettingsDoc, User } from '../models/index.js';
 import { env } from '../config/env.js';
+import { notifyCollegeAdmins } from '../utils/notifications.js';
 import { Errors } from '../utils/AppError.js';
 import { validate } from '../middleware/validate.js';
 import { requireAuth } from '../middleware/auth.js';
@@ -218,6 +219,17 @@ router.post('/register', authLimiter, validate({ body: registerSchema }), async 
       linkedin,
     } = req.body;
 
+    const settings = await getPlatformSettingsDoc();
+    if (!settings.registrationOpen) {
+      throw Errors.forbidden('New user registration is temporarily closed by platform administrators.');
+    }
+    if (role === 'incoming_student' && !settings.allowIncomingStudentRegistration) {
+      throw Errors.forbidden('Incoming Student registration is currently disabled by platform administrators.');
+    }
+    if (role === 'alumni' && !settings.allowAlumniRegistration) {
+      throw Errors.forbidden('Alumni registration is currently disabled by platform administrators.');
+    }
+
     const existing = await User.findOne({ email });
     if (existing) {
       throw Errors.conflict('An account with this email already exists.');
@@ -329,6 +341,15 @@ router.post('/register', authLimiter, validate({ body: registerSchema }), async 
       type: 'info',
       link: role === 'incoming_student' ? '/colleges' : '/profile',
     });
+
+    if (college && (role === 'student' || role === 'alumni')) {
+      await notifyCollegeAdmins(college._id, {
+        title: `New ${role === 'alumni' ? 'Alumni' : 'Student'} Registration`,
+        message: `${populatedUser.name} registered under ${populatedUser.department || 'your college'}.`,
+        type: 'info',
+        link: role === 'alumni' ? '/admin/college?tab=alumni' : '/admin/college?tab=students',
+      });
+    }
 
     await recordAudit({
       collegeId: college ? college._id : undefined,

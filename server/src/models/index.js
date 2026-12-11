@@ -32,5 +32,6 @@ export { PostComment } from './PostComment.js';
 export { Connection } from './Connection.js';
 export { Notification, NOTIFICATION_TYPES } from './Notification.js';
 export { AuditLog } from './AuditLog.js';
+export { PlatformSettings, getPlatformSettingsDoc } from './PlatformSettings.js';
 export { AIUsageLog } from './AIUsageLog.js';
 export { KnowledgeDocument } from './KnowledgeDocument.js';

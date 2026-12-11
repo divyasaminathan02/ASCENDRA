@@ -12,6 +12,12 @@ const auditLogSchema = new mongoose.Schema(
     action: { type: String, required: true, trim: true, index: true },
     resourceType: { type: String, required: true, trim: true },
     resourceId: { type: String, trim: true },
+    outcome: {
+      type: String,
+      enum: ['success', 'denied', 'failed'],
+      default: 'success',
+      index: true,
+    },
     metadata: { type: mongoose.Schema.Types.Mixed, default: {} },
     ipAddress: { type: String, trim: true },
     userAgent: { type: String, trim: true },

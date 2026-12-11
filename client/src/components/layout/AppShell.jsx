@@ -37,6 +37,8 @@ import { AscendraLogo } from '@/components/brand/AscendraLogo';
 import { Badge, Drawer } from '@/components/ui';
 import { cn } from '@/utils/cn';
 
+import { AdminSidebarSubnav } from './AdminSidebarSubnav';
+
 const NAV_ITEMS = [
   { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, roles: ['incoming_student', 'student', 'alumni', 'admin', 'superadmin'] },
   { to: '/colleges', label: 'Discover Colleges', icon: GraduationCap, roles: ['incoming_student', 'student', 'alumni', 'admin', 'superadmin'] },
@@ -123,24 +125,31 @@ export function AppShell() {
       {visibleNav.map((item) => {
         const Icon = item.icon;
         return (
-          <NavLink
-            key={item.to}
-            to={item.to}
-            onClick={onNavigate}
-            className={({ isActive }) =>
-              cn(
-                'flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition-all',
-                isActive
-                  ? 'bg-[#82715D] text-[#FAF6EE] dark:bg-[#D5C4A1] dark:text-[#171613] shadow-sm'
-                  : 'text-[#3E362C] dark:text-[#C8BCA8] hover:bg-[#EAE1D0]/70 dark:hover:bg-[#302B25]',
-                collapsed && 'justify-center px-2'
-              )
-            }
-            title={collapsed ? item.label : undefined}
-          >
-            <Icon className="h-4.5 w-4.5 shrink-0" aria-hidden="true" />
-            {!collapsed && <span className="truncate">{item.label}</span>}
-          </NavLink>
+          <div key={item.to}>
+            <NavLink
+              to={item.to}
+              onClick={onNavigate}
+              className={({ isActive }) =>
+                cn(
+                  'flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition-all',
+                  isActive
+                    ? 'bg-[#82715D] text-[#FAF6EE] dark:bg-[#D5C4A1] dark:text-[#171613] shadow-sm'
+                    : 'text-[#3E362C] dark:text-[#C8BCA8] hover:bg-[#EAE1D0]/70 dark:hover:bg-[#302B25]',
+                  collapsed && 'justify-center px-2'
+                )
+              }
+              title={collapsed ? item.label : undefined}
+            >
+              <Icon className="h-4.5 w-4.5 shrink-0" aria-hidden="true" />
+              {!collapsed && <span className="truncate">{item.label}</span>}
+            </NavLink>
+            <AdminSidebarSubnav
+              baseTo={item.to}
+              role={user?.role}
+              collapsed={collapsed}
+              onNavigate={onNavigate}
+            />
+          </div>
         );
       })}
     </nav>

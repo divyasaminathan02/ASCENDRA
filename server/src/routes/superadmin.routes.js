@@ -11,19 +11,24 @@ import {
   Company,
   COMPANY_DATA_CLASSIFICATIONS,
   COMPANY_VERIFICATION_STATUSES,
+  getPlatformSettingsDoc,
   InterviewExperience,
   normalizeCompanyName,
+  Notification,
   PlacementRecord,
   PLACEMENT_DATA_CLASSIFICATIONS,
   Post,
   RECRUITMENT_TYPES,
   User,
+  USER_ROLES,
   VERIFICATION_STATUSES,
 } from '../models/index.js';
 import {
   buildRevisionSnapshot,
   serializePlacementRecord,
 } from '../services/placementIntelligence.service.js';
+import { applyModerationDecision, serializeExperience } from '../services/experiences.service.js';
+import { buildTabularExport } from '../services/adminReports.service.js';
 import {
   findDuplicateCollegeGroups,
   mergeDuplicateCollege,
@@ -40,6 +45,7 @@ import {
 import { Errors } from '../utils/AppError.js';
 import { serializeUser } from '../utils/serializeUser.js';
 import { recordAudit } from '../utils/audit.js';
+import { notifyCollegeAdmins } from '../utils/notifications.js';
 import { buildPaginationMeta, parsePagination } from '../utils/pagination.js';
 import { escapeRegex } from '../utils/regex.js';
 
@@ -98,10 +104,12 @@ const createAdminSchema = z.object({
 router.get('/colleges', async (req, res, next) => {
   try {
     const { page, limit, skip } = parsePagination(req.query, 15, 50);
-    const { search, origin = 'all', verification = 'all' } = req.query;
+    const { search, origin = 'all', verification = 'all', state = 'all', city = 'all' } = req.query;
     const filter = {};
     if (origin && origin !== 'all') filter.dataOrigin = origin;
     if (verification && verification !== 'all') filter.verificationStatus = verification;
+    if (state && state !== 'all') filter.state = { $regex: escapeRegex(state), $options: 'i' };
+    if (city && city !== 'all') filter.city = { $regex: escapeRegex(city), $options: 'i' };
     if (search) {
       const rx = { $regex: escapeRegex(search), $options: 'i' };
       filter.$or = [{ name: rx }, { code: rx }, { city: rx }, { state: rx }, { aliases: rx }];
@@ -301,16 +309,85 @@ router.post('/admins', validate({ body: createAdminSchema }), async (req, res, n
   }
 });
 
-// Toggle/Approve College Admin Status
-router.patch('/admins/:id', async (req, res, next) => {
+// Toggle/Reassign/Revoke College Admin Access
+const patchAdminSchema = z.object({
+  isActive: z.boolean().optional(),
+  collegeId: z.string().trim().optional(),
+  revokeAccess: z.boolean().optional(),
+});
+
+router.patch('/admins/:id', validate({ body: patchAdminSchema }), async (req, res, next) => {
   try {
-    const updated = await User.findOneAndUpdate(
-      { _id: req.params.id, role: 'admin' },
-      { $set: { isActive: Boolean(req.body.isActive) } },
-      { new: true }
-    ).populate('collegeId', 'name code city');
-    if (!updated) throw Errors.notFound('College admin not found.');
-    res.json({ success: true, data: serializeUser(updated) });
+    const admin = await User.findOne({ _id: req.params.id, role: 'admin' });
+    if (!admin) throw Errors.notFound('College admin not found.');
+
+    const prevCollegeId = admin.collegeId?.toString() || null;
+    const prevActive = admin.isActive;
+    let action = 'COLLEGE_ADMIN_UPDATED';
+
+    if (req.body.revokeAccess) {
+      admin.role = 'student';
+      admin.isActive = false;
+      action = 'COLLEGE_ADMIN_REVOKED';
+    } else {
+      if (req.body.isActive !== undefined) {
+        admin.isActive = Boolean(req.body.isActive);
+        action = admin.isActive ? 'COLLEGE_ADMIN_ACTIVATED' : 'COLLEGE_ADMIN_DEACTIVATED';
+      }
+      if (req.body.collegeId) {
+        const targetCollege = await College.findById(req.body.collegeId);
+        if (!targetCollege) throw Errors.notFound('Target college not found.');
+        admin.collegeId = targetCollege._id;
+        action = 'COLLEGE_ADMIN_REASSIGNED';
+      }
+    }
+
+    await admin.save();
+    const populated = await User.findById(admin._id).populate('collegeId', 'name code city isSample');
+
+    await recordAudit({
+      collegeId: admin.collegeId,
+      actorId: req.user._id,
+      actorRole: req.user.role,
+      action,
+      resourceType: 'User',
+      resourceId: admin._id,
+      metadata: {
+        prevCollegeId,
+        newCollegeId: admin.collegeId?.toString() || null,
+        prevActive,
+        newActive: admin.isActive,
+        newRole: admin.role,
+      },
+      req,
+    });
+
+    res.json({ success: true, data: serializeUser(populated) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/admins/:id/activity', async (req, res, next) => {
+  try {
+    const logs = await AuditLog.find({ actorId: req.params.id })
+      .populate('collegeId', 'name code')
+      .sort({ createdAt: -1 })
+      .limit(25)
+      .lean();
+    res.json({
+      success: true,
+      data: logs.map((l) => ({
+        id: l._id.toString(),
+        action: l.action,
+        resourceType: l.resourceType,
+        resourceId: l.resourceId,
+        outcome: l.outcome || 'success',
+        college: l.collegeId,
+        metadata: l.metadata || {},
+        createdAt: l.createdAt,
+      })),
+    });
   } catch (err) {
     next(err);
   }
@@ -322,6 +399,14 @@ router.get('/users', async (req, res, next) => {
     const { page, limit, skip } = parsePagination(req.query, 15, 50);
     const filter = {};
     if (req.query.role && req.query.role !== 'all') filter.role = req.query.role;
+    if (req.query.userCategory && req.query.userCategory !== 'all') {
+      filter.userCategory = req.query.userCategory;
+    }
+    if (req.query.collegeId && req.query.collegeId !== 'all') {
+      filter.collegeId = req.query.collegeId;
+    }
+    if (req.query.status === 'active') filter.isActive = true;
+    if (req.query.status === 'suspended') filter.isActive = false;
     if (req.query.search) {
       const rx = { $regex: escapeRegex(req.query.search), $options: 'i' };
       filter.$or = [{ name: rx }, { email: rx }];
@@ -347,18 +432,57 @@ router.get('/users', async (req, res, next) => {
   }
 });
 
-router.patch('/users/:id', async (req, res, next) => {
+const patchGlobalUserSchema = z.object({
+  isActive: z.boolean().optional(),
+  role: z.enum(USER_ROLES).optional(),
+  collegeId: z.string().trim().nullable().optional(),
+  suspensionReason: z.string().trim().max(300).optional(),
+});
+
+router.patch('/users/:id', validate({ body: patchGlobalUserSchema }), async (req, res, next) => {
   try {
-    const updates = {};
-    if (req.body.isActive !== undefined) updates.isActive = Boolean(req.body.isActive);
-    if (req.body.role) updates.role = req.body.role;
-    const updated = await User.findByIdAndUpdate(
-      req.params.id,
-      { $set: updates },
-      { new: true }
-    ).populate('collegeId', 'name code');
-    if (!updated) throw Errors.notFound('User not found.');
-    res.json({ success: true, data: serializeUser(updated) });
+    const target = await User.findById(req.params.id);
+    if (!target) throw Errors.notFound('User not found.');
+    if (target._id.toString() === req.user._id.toString()) {
+      throw Errors.badRequest('You cannot suspend or downgrade your own superadmin account here.');
+    }
+
+    const prevRole = target.role;
+    const prevActive = target.isActive;
+
+    if (req.body.isActive !== undefined) target.isActive = Boolean(req.body.isActive);
+    if (req.body.suspensionReason !== undefined) {
+      target.suspensionReason = req.body.suspensionReason;
+    }
+    if (req.body.role) target.role = req.body.role;
+    if (req.body.collegeId !== undefined) target.collegeId = req.body.collegeId || null;
+
+    await target.save();
+    const populated = await User.findById(target._id).populate('collegeId', 'name code');
+
+    await recordAudit({
+      collegeId: target.collegeId,
+      actorId: req.user._id,
+      actorRole: req.user.role,
+      action:
+        req.body.isActive === false
+          ? 'USER_ACCOUNT_SUSPENDED'
+          : req.body.isActive === true && prevActive === false
+            ? 'USER_ACCOUNT_REACTIVATED'
+            : 'SUPERADMIN_USER_UPDATED',
+      resourceType: 'User',
+      resourceId: target._id,
+      metadata: {
+        prevRole,
+        newRole: target.role,
+        prevActive,
+        newActive: target.isActive,
+        suspensionReason: target.suspensionReason || '',
+      },
+      req,
+    });
+
+    res.json({ success: true, data: serializeUser(populated) });
   } catch (err) {
     next(err);
   }
@@ -620,16 +744,73 @@ router.post('/assessments', async (req, res, next) => {
 // Superadmin Platform Analytics & Content Moderation
 router.get('/analytics', async (_req, res, next) => {
   try {
-    const [collegesCount, companiesCount, recordsCount, experiencesCount, postsCount, usersByRole] =
-      await Promise.all([
-        College.countDocuments(),
-        Company.countDocuments({ isGlobalCatalog: true }),
-        PlacementRecord.countDocuments({ verificationStatus: 'VERIFIED' }),
-        InterviewExperience.countDocuments(),
-        Post.countDocuments(),
-        User.aggregate([{ $group: { _id: '$role', count: { $sum: 1 } } }]),
-      ]);
+    const [
+      usersCount,
+      collegesCount,
+      companiesCount,
+      pendingCompaniesCount,
+      totalPlacementRecords,
+      recordsCount,
+      pendingPlacementRecords,
+      experiencesCount,
+      pendingExperiencesCount,
+      assessmentsCount,
+      collegeAdminsCount,
+      postsCount,
+      usersByRole,
+      userRegTrendRaw,
+      placementGrowthRaw,
+      verificationActivityRaw,
+    ] = await Promise.all([
+      User.countDocuments(),
+      College.countDocuments({ isSample: { $ne: true } }),
+      Company.countDocuments({ isGlobalCatalog: true, isSample: { $ne: true } }),
+      Company.countDocuments({ isGlobalCatalog: true, isSample: { $ne: true }, verificationStatus: 'PENDING' }),
+      PlacementRecord.countDocuments({ isSample: { $ne: true } }),
+      PlacementRecord.countDocuments({ verificationStatus: 'VERIFIED', isSample: { $ne: true } }),
+      PlacementRecord.countDocuments({ verificationStatus: 'PENDING', isSample: { $ne: true } }),
+      InterviewExperience.countDocuments(),
+      InterviewExperience.countDocuments({ verificationStatus: 'pending' }),
+      CollegeAssessment.countDocuments(),
+      User.countDocuments({ role: 'admin' }),
+      Post.countDocuments(),
+      User.aggregate([{ $group: { _id: '$role', count: { $sum: 1 } } }]),
+      User.aggregate([
+        {
+          $group: {
+            _id: { $dateToString: { format: '%Y-%m', date: '$createdAt' } },
+            users: { $sum: 1 },
+          },
+        },
+        { $sort: { _id: 1 } },
+        { $limit: 12 },
+      ]),
+      PlacementRecord.aggregate([
+        { $match: { isSample: { $ne: true } } },
+        {
+          $group: {
+            _id: '$recruitmentYear',
+            verified: { $sum: { $cond: [{ $eq: ['$verificationStatus', 'VERIFIED'] }, 1, 0] } },
+            pending: { $sum: { $cond: [{ $eq: ['$verificationStatus', 'PENDING'] }, 1, 0] } },
+            total: { $sum: 1 },
+          },
+        },
+        { $sort: { _id: 1 } },
+      ]),
+      AuditLog.aggregate([
+        { $match: { createdAt: { $gte: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000) } } },
+        {
+          $group: {
+            _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt' } },
+            actions: { $sum: 1 },
+          },
+        },
+        { $sort: { _id: 1 } },
+        { $limit: 14 },
+      ]),
+    ]);
 
+    const roleCountMap = new Map(usersByRole.map((u) => [u._id, u.count]));
     const recentPosts = await Post.find()
       .populate('authorId', 'name role')
       .sort({ createdAt: -1 })
@@ -640,13 +821,35 @@ router.get('/analytics', async (_req, res, next) => {
       success: true,
       data: {
         totals: {
+          usersCount,
+          incomingStudentsCount: roleCountMap.get('incoming_student') || 0,
+          currentStudentsCount: roleCountMap.get('student') || 0,
+          alumniCount: roleCountMap.get('alumni') || 0,
           collegesCount,
           companiesCount,
+          pendingCompaniesCount,
+          totalPlacementRecords,
           recordsCount,
+          verifiedPlacementRecords: recordsCount,
+          pendingPlacementRecords,
           experiencesCount,
+          pendingExperiencesCount,
+          assessmentsCount,
+          collegeAdminsCount,
           postsCount,
         },
         usersByRole: usersByRole.map((u) => ({ role: u._id, count: u.count })),
+        userRegistrationTrends: userRegTrendRaw.map((r) => ({ month: r._id, users: r.users })),
+        placementGrowthTrends: placementGrowthRaw.map((p) => ({
+          year: String(p._id),
+          verified: p.verified,
+          pending: p.pending,
+          total: p.total,
+        })),
+        verificationActivity: verificationActivityRaw.map((v) => ({
+          date: v._id,
+          actions: v.actions,
+        })),
         recentPosts: recentPosts.map((p) => ({
           id: p._id.toString(),
           title: p.title || p.content.slice(0, 60),
@@ -810,6 +1013,15 @@ router.patch(
 
       await existing.save();
 
+      if (req.body.verificationStatus === 'REJECTED' || req.body.verificationStatus === 'VERIFIED') {
+        await notifyCollegeAdmins(existing.collegeId, {
+          title: `Placement Record ${req.body.verificationStatus}`,
+          message: `Super Admin marked a ${existing.academicYear} placement record as ${req.body.verificationStatus}.${req.body.verificationNotes ? ` Note: ${req.body.verificationNotes}` : ''}`,
+          type: req.body.verificationStatus === 'REJECTED' ? 'warning' : 'success',
+          link: '/admin/college?tab=placement-records',
+        });
+      }
+
       await recordAudit({
         collegeId: existing.collegeId,
         actorId: req.user._id,
@@ -837,5 +1049,403 @@ router.patch(
     }
   }
 );
+
+// Phase 4: Global Interview Experiences Moderation Queue
+router.get('/experiences', async (req, res, next) => {
+  try {
+    const { page, limit, skip } = parsePagination(req.query, 15, 50);
+    const { status = 'all', collegeId, search } = req.query;
+    const filter = {};
+    if (collegeId && collegeId !== 'all') filter.collegeId = collegeId;
+    if (status === 'reported') {
+      filter['reports.0'] = { $exists: true };
+    } else if (status !== 'all') {
+      filter.verificationStatus = status;
+    }
+    if (search) {
+      const rx = { $regex: escapeRegex(search), $options: 'i' };
+      filter.$or = [{ companyName: rx }, { role: rx }, { tips: rx }];
+    }
+
+    const [items, total] = await Promise.all([
+      InterviewExperience.find(filter)
+        .populate('authorId', 'name role department graduationYear isSample')
+        .populate('collegeId', 'name code city')
+        .sort({ verificationStatus: 1, createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+      InterviewExperience.countDocuments(filter),
+    ]);
+
+    res.json({
+      success: true,
+      data: {
+        items: items.map((exp) => serializeExperience(exp, req.user)),
+        pagination: buildPaginationMeta({ page, limit, total }),
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const superadminModerateExpSchema = z.object({
+  action: z.enum(['approve', 'reject', 'request_correction', 'edit']),
+  reason: z.string().trim().max(500).optional().default(''),
+});
+
+router.patch(
+  '/experiences/:id/moderate',
+  validate({ body: superadminModerateExpSchema }),
+  async (req, res, next) => {
+    try {
+      const exp = await InterviewExperience.findById(req.params.id).populate(
+        'authorId',
+        'name role department graduationYear'
+      );
+      if (!exp) throw Errors.notFound('Interview experience not found.');
+
+      applyModerationDecision({
+        experience: exp,
+        action: req.body.action,
+        moderatorId: req.user._id,
+        moderatorRole: req.user.role,
+        reason: req.body.reason,
+      });
+      await exp.save();
+
+      await recordAudit({
+        collegeId: exp.collegeId,
+        actorId: req.user._id,
+        actorRole: req.user.role,
+        action: `SUPERADMIN_EXPERIENCE_${req.body.action.toUpperCase()}`,
+        resourceType: 'InterviewExperience',
+        resourceId: exp._id,
+        metadata: { reason: req.body.reason, companyName: exp.companyName },
+        req,
+      });
+
+      if (exp.authorId?._id) {
+        await Notification.create({
+          collegeId: exp.collegeId,
+          userId: exp.authorId._id,
+          title: `Experience Review: ${exp.companyName}`,
+          message: `Platform moderator updated status to ${exp.verificationStatus}.${req.body.reason ? ` Note: ${req.body.reason}` : ''}`,
+          type: 'moderation_result',
+          link: '/experiences',
+        });
+      }
+
+      res.json({ success: true, data: serializeExperience(exp, req.user) });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// Phase 4: Global Administrative Audit Logs (never exposes tokens/secrets)
+router.get('/audit-logs', async (req, res, next) => {
+  try {
+    const { page, limit, skip } = parsePagination(req.query, 20, 60);
+    const filter = {};
+    if (req.query.action) {
+      filter.action = { $regex: escapeRegex(req.query.action), $options: 'i' };
+    }
+    if (req.query.resourceType && req.query.resourceType !== 'all') {
+      filter.resourceType = req.query.resourceType;
+    }
+    if (req.query.actorRole && req.query.actorRole !== 'all') {
+      filter.actorRole = req.query.actorRole;
+    }
+    if (req.query.collegeId && req.query.collegeId !== 'all') {
+      filter.collegeId = req.query.collegeId;
+    }
+
+    const [items, total] = await Promise.all([
+      AuditLog.find(filter)
+        .populate('actorId', 'name email role')
+        .populate('collegeId', 'name code')
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+      AuditLog.countDocuments(filter),
+    ]);
+
+    res.json({
+      success: true,
+      data: {
+        items: items.map((l) => ({
+          id: l._id.toString(),
+          action: l.action,
+          resourceType: l.resourceType,
+          resourceId: l.resourceId,
+          outcome: l.outcome || 'success',
+          actor: l.actorId ? { name: l.actorId.name, role: l.actorId.role } : null,
+          actorRole: l.actorRole,
+          college: l.collegeId ? { name: l.collegeId.name, code: l.collegeId.code } : null,
+          metadata: l.metadata || {},
+          createdAt: l.createdAt,
+        })),
+        pagination: buildPaginationMeta({ page, limit, total }),
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Phase 4: Super Admin Notifications & Pending Attention Queue Summary
+router.get('/notifications', async (req, res, next) => {
+  try {
+    const [items, pendingColleges, pendingCompanies, pendingPlacements, reportedExperiences] =
+      await Promise.all([
+        Notification.find({ userId: req.user._id }).sort({ createdAt: -1 }).limit(30).lean(),
+        College.countDocuments({ verificationStatus: 'PENDING', isSample: { $ne: true } }),
+        Company.countDocuments({ verificationStatus: 'PENDING', isSample: { $ne: true } }),
+        PlacementRecord.countDocuments({ verificationStatus: 'PENDING', isSample: { $ne: true } }),
+        InterviewExperience.countDocuments({ 'reports.0': { $exists: true } }),
+      ]);
+
+    res.json({
+      success: true,
+      data: {
+        items: items.map((n) => ({ ...n, id: n._id.toString() })),
+        unreadCount: items.filter((n) => !n.isRead).length,
+        pendingAttention: {
+          pendingColleges,
+          pendingCompanies,
+          pendingPlacements,
+          reportedExperiences,
+        },
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Phase 4: Controlled Platform Configuration (Zero Server Secrets Exposed)
+router.get('/settings', async (_req, res, next) => {
+  try {
+    const settings = await getPlatformSettingsDoc();
+    res.json({ success: true, data: settings.toObject() });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const settingsPatchSchema = z.object({
+  supportedAcademicYears: z.array(z.string().trim().min(4).max(24)).optional(),
+  supportedDegrees: z.array(z.string().trim().min(1).max(60)).optional(),
+  departmentCategories: z.array(z.string().trim().min(2).max(120)).optional(),
+  industryCategories: z.array(z.string().trim().min(2).max(120)).optional(),
+  announcements: z
+    .array(
+      z.object({
+        title: z.string().trim().min(2).max(160),
+        message: z.string().trim().min(2).max(800),
+        audience: z.enum(['all', 'students', 'alumni', 'admins']).default('all'),
+        active: z.boolean().default(true),
+      })
+    )
+    .optional(),
+  registrationOpen: z.boolean().optional(),
+  allowIncomingStudentRegistration: z.boolean().optional(),
+  allowAlumniRegistration: z.boolean().optional(),
+  requireEmailVerification: z.boolean().optional(),
+  requirePlacementEvidence: z.boolean().optional(),
+  allowAdminDirectPublish: z.boolean().optional(),
+  suspensionPolicyNotes: z.string().trim().max(800).optional(),
+});
+
+router.patch('/settings', validate({ body: settingsPatchSchema }), async (req, res, next) => {
+  try {
+    const settings = await getPlatformSettingsDoc();
+    for (const [key, val] of Object.entries(req.body)) {
+      if (val !== undefined) settings[key] = val;
+    }
+    settings.updatedBy = req.user._id;
+    await settings.save();
+
+    await recordAudit({
+      collegeId: null,
+      actorId: req.user._id,
+      actorRole: req.user.role,
+      action: 'PLATFORM_SETTINGS_UPDATED',
+      resourceType: 'PlatformSettings',
+      resourceId: settings._id,
+      metadata: { updatedKeys: Object.keys(req.body) },
+      req,
+    });
+
+    res.json({ success: true, data: settings.toObject() });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Phase 4: Super Admin Global Reports & CSV/XLSX Exports
+router.get('/reports/:reportType', async (req, res, next) => {
+  try {
+    const { reportType } = req.params;
+    const format = String(req.query.format || 'csv').toLowerCase() === 'xlsx' ? 'xlsx' : 'csv';
+    let columns = [];
+    let rows = [];
+    let sheetName = 'Platform Report';
+
+    if (reportType === 'platform_users') {
+      sheetName = 'Platform Users';
+      columns = [
+        { key: 'name', header: 'Name' },
+        { key: 'email', header: 'Email' },
+        { key: 'role', header: 'Role' },
+        { key: 'userCategory', header: 'User Category' },
+        { key: 'college', header: 'College' },
+        { key: 'department', header: 'Department' },
+        { key: 'isActive', header: 'Active' },
+        { key: 'createdAt', header: 'Registered Date' },
+      ];
+      const users = await User.find()
+        .select('name email role userCategory collegeId department isActive createdAt')
+        .populate('collegeId', 'name')
+        .sort({ createdAt: -1 })
+        .limit(5000)
+        .lean();
+      rows = users.map((u) => ({
+        name: u.name,
+        email: u.email,
+        role: u.role,
+        userCategory: u.userCategory,
+        college: u.collegeId?.name || 'None',
+        department: u.department || 'Not Available',
+        isActive: u.isActive ? 'Yes' : 'Suspended',
+        createdAt: u.createdAt ? new Date(u.createdAt).toISOString().slice(0, 10) : '',
+      }));
+    } else if (reportType === 'college_activity') {
+      sheetName = 'College Activity';
+      columns = [
+        { key: 'name', header: 'College' },
+        { key: 'code', header: 'Code' },
+        { key: 'state', header: 'State' },
+        { key: 'city', header: 'City' },
+        { key: 'verificationStatus', header: 'Status' },
+        { key: 'dataOrigin', header: 'Origin' },
+        { key: 'isActive', header: 'Active' },
+      ];
+      const cols = await College.find({ isSample: { $ne: true } }).sort({ name: 1 }).lean();
+      rows = cols.map((c) => ({
+        name: c.name,
+        code: c.code,
+        state: c.state || 'Not Available',
+        city: c.city || 'Not Available',
+        verificationStatus: c.verificationStatus,
+        dataOrigin: c.dataOrigin,
+        isActive: c.isActive ? 'Active' : 'Inactive',
+      }));
+    } else if (reportType === 'company_directory') {
+      sheetName = 'Company Directory';
+      columns = [
+        { key: 'name', header: 'Company' },
+        { key: 'primaryCategory', header: 'Industry' },
+        { key: 'domain', header: 'Domain' },
+        { key: 'headquarters', header: 'Headquarters' },
+        { key: 'dataClassification', header: 'Classification' },
+        { key: 'verificationStatus', header: 'Status' },
+      ];
+      const comps = await Company.find({ isGlobalCatalog: true, isSample: { $ne: true } })
+        .sort({ name: 1 })
+        .lean();
+      rows = comps.map((c) => ({
+        name: c.name,
+        primaryCategory: c.primaryCategory || c.industry,
+        domain: c.domain || 'Not Available',
+        headquarters: c.headquarters || 'Not Available',
+        dataClassification: c.dataClassification || 'source_imported',
+        verificationStatus: c.verificationStatus || 'PENDING',
+      }));
+    } else if (reportType === 'global_placements') {
+      sheetName = 'Global Placements';
+      columns = [
+        { key: 'college', header: 'College' },
+        { key: 'company', header: 'Company' },
+        { key: 'academicYear', header: 'Academic Year' },
+        { key: 'recruitmentType', header: 'Type' },
+        { key: 'studentsSelected', header: 'Selected' },
+        { key: 'studentsPlaced', header: 'Placed' },
+        { key: 'offersIssued', header: 'Offers' },
+        { key: 'verificationStatus', header: 'Verification' },
+        { key: 'dataClassification', header: 'Classification' },
+      ];
+      const recs = await PlacementRecord.find({ isSample: { $ne: true } })
+        .populate('collegeId', 'name')
+        .populate('companyId', 'name')
+        .sort({ recruitmentYear: -1 })
+        .lean();
+      rows = recs.map((r) => ({
+        college: r.collegeId?.name || 'College',
+        company: r.companyId?.name || 'Company',
+        academicYear: r.academicYear,
+        recruitmentType: r.recruitmentType || 'on_campus',
+        studentsSelected: r.studentsSelected,
+        studentsPlaced: r.studentsPlaced,
+        offersIssued: r.offersIssued,
+        verificationStatus: r.verificationStatus,
+        dataClassification: r.dataClassification || 'officially_verified',
+      }));
+    } else if (reportType === 'verification_activity' || reportType === 'admin_activity') {
+      sheetName = reportType === 'verification_activity' ? 'Verification Activity' : 'Admin Activity';
+      columns = [
+        { key: 'action', header: 'Action' },
+        { key: 'actor', header: 'Actor' },
+        { key: 'actorRole', header: 'Role' },
+        { key: 'college', header: 'College' },
+        { key: 'resourceType', header: 'Resource' },
+        { key: 'outcome', header: 'Outcome' },
+        { key: 'createdAt', header: 'Timestamp' },
+      ];
+      const logs = await AuditLog.find()
+        .populate('actorId', 'name')
+        .populate('collegeId', 'name')
+        .sort({ createdAt: -1 })
+        .limit(1000)
+        .lean();
+      rows = logs.map((l) => ({
+        action: l.action,
+        actor: l.actorId?.name || l.actorRole || 'System',
+        actorRole: l.actorRole,
+        college: l.collegeId?.name || 'Platform',
+        resourceType: l.resourceType,
+        outcome: l.outcome || 'success',
+        createdAt: l.createdAt ? new Date(l.createdAt).toISOString() : '',
+      }));
+    } else {
+      throw Errors.badRequest(`Unsupported superadmin report type: ${reportType}`);
+    }
+
+    const exported = await buildTabularExport({ format, sheetName, columns, rows });
+
+    await recordAudit({
+      collegeId: null,
+      actorId: req.user._id,
+      actorRole: req.user.role,
+      action: 'SUPERADMIN_REPORT_EXPORTED',
+      resourceType: 'Report',
+      resourceId: reportType,
+      metadata: { reportType, format: exported.extension, rowCount: rows.length },
+      req,
+    });
+
+    res.setHeader('Content-Type', exported.contentType);
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="ascendra-${reportType}.${exported.extension}"`
+    );
+    return res.send(exported.buffer);
+  } catch (err) {
+    next(err);
+  }
+});
 
 export default router;

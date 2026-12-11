@@ -389,6 +389,8 @@ export function AdminAssessmentsTab() {
     departmentsText: '',
     yearsText: '',
     durationMinutes: '30',
+    scheduledAt: '',
+    dueAt: '',
     qPrompt: '',
     qOptA: '',
     qOptB: '',
@@ -426,6 +428,8 @@ export function AdminAssessmentsTab() {
         departmentsText: '',
         yearsText: '',
         durationMinutes: '30',
+        scheduledAt: '',
+        dueAt: '',
         qPrompt: '',
         qOptA: '',
         qOptB: '',
@@ -472,6 +476,8 @@ export function AdminAssessmentsTab() {
                     .map((s) => Number(s.trim()))
                     .filter((n) => !Number.isNaN(n) && n > 2000),
                   durationMinutes: Number(form.durationMinutes || 30),
+                  scheduledAt: form.scheduledAt || null,
+                  dueAt: form.dueAt || null,
                   questions: [
                     {
                       prompt: form.qPrompt,
@@ -523,6 +529,20 @@ export function AdminAssessmentsTab() {
                   placeholder="2026, 2027"
                   value={form.yearsText}
                   onChange={(e) => setForm({ ...form, yearsText: e.target.value })}
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <Input
+                  label="Start Date/Time (optional)"
+                  type="datetime-local"
+                  value={form.scheduledAt}
+                  onChange={(e) => setForm({ ...form, scheduledAt: e.target.value })}
+                />
+                <Input
+                  label="End Date/Time (optional)"
+                  type="datetime-local"
+                  value={form.dueAt}
+                  onChange={(e) => setForm({ ...form, dueAt: e.target.value })}
                 />
               </div>
               <Input
