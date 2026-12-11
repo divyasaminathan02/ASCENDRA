@@ -15,6 +15,7 @@ import { InterviewExperience, PlacementDrive } from './models/index.js';
 import authRoutes from './routes/auth.routes.js';
 import profileRoutes from './routes/profile.routes.js';
 import collegesRoutes from './routes/colleges.routes.js';
+import placementsRoutes from './routes/placements.routes.js';
 import communityRoutes from './routes/community.routes.js';
 import assessmentsRoutes from './routes/assessments.routes.js';
 import companiesRoutes from './routes/companies.routes.js';
@@ -153,6 +154,7 @@ export function createApp() {
   app.use('/api/auth', authRoutes);
   app.use('/api/profile', profileRoutes);
   app.use('/api/colleges', collegesRoutes);
+  app.use('/api/placements', placementsRoutes);
   app.use('/api/community', communityRoutes);
   app.use('/api/assessments', assessmentsRoutes);
   app.use('/api/companies', companiesRoutes);

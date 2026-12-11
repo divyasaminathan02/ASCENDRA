@@ -10,6 +10,7 @@ import {
   Users,
 } from 'lucide-react';
 import { api, getApiErrorMessage } from '@/api/client';
+import { SuperadminPlacementsTab } from '@/components/placements/SuperadminPlacementsTab';
 import {
   Badge,
   Button,
@@ -387,6 +388,7 @@ export function SuperadminCollegesPage() {
         tabs={[
           { id: 'colleges', label: 'Colleges & Admins', icon: Building2 },
           { id: 'companies', label: 'Company Directory', icon: ShieldCheck },
+          { id: 'placements', label: 'Placement Verification', icon: ClipboardCheck },
           { id: 'assessments', label: 'Global Assessments', icon: ClipboardCheck },
           { id: 'users', label: 'Users & Access', icon: Users },
           { id: 'analytics', label: 'Analytics & Moderation', icon: BarChart3 },
@@ -730,6 +732,8 @@ export function SuperadminCollegesPage() {
           )}
         </div>
       )}
+
+      {tab === 'placements' && <SuperadminPlacementsTab colleges={colleges} />}
 
       {tab === 'assessments' && (
         <div className="space-y-4">

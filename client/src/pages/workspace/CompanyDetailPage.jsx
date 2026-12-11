@@ -13,7 +13,7 @@ import {
   MessageSquareText,
   ShieldCheck,
 } from 'lucide-react';
-import { api } from '@/api/client';
+import { api, API_BASE_URL } from '@/api/client';
 import { CompanyLogo } from '@/components/brand/CompanyLogo';
 import {
   Badge,
@@ -49,11 +49,13 @@ function formatPackageBlock(pkg) {
   const unit = pkg.unitLabel || 'LPA';
   const currency = pkg.currency === 'USD' ? '$' : '₹';
 
-  if (pkg.compensationType === 'monthly_salary' || pkg.compensationType === 'monthly_stipend') {
+  if (pkg.compensationType === 'monthly_salary' || pkg.compensationType === 'monthly_stipend' || pkg.internshipStipend != null) {
+    const monthlyVal = pkg.internshipStipend ?? pkg.monthlySalary;
+    const isStipend = pkg.compensationType === 'monthly_stipend' || pkg.internshipStipend != null;
     const monthly =
-      pkg.monthlySalary != null
-        ? `${currency}${pkg.monthlySalary.toLocaleString()} / month (${
-            pkg.compensationType === 'monthly_stipend' ? 'Monthly Stipend' : 'Monthly Salary'
+      monthlyVal != null
+        ? `${currency}${monthlyVal.toLocaleString()} / month (${
+            isStipend ? 'Internship Stipend' : 'Monthly Salary'
           })`
         : NOT_PUBLISHED;
     return { headline: monthly, details: pkg.notes || null };
@@ -88,6 +90,10 @@ export function CompanyDetailPage() {
   const [activeTab, setActiveTab] = useState('college-records');
   const [selectedCollegeId, setSelectedCollegeId] = useState('');
   const [selectedYear, setSelectedYear] = useState('');
+  const [stateFilter, setStateFilter] = useState('all');
+  const [departmentFilter, setDepartmentFilter] = useState('all');
+  const [roleFilter, setRoleFilter] = useState('all');
+  const [typeFilter, setTypeFilter] = useState('all');
 
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['company-detail', id],
@@ -98,7 +104,40 @@ export function CompanyDetailPage() {
   });
 
   const company = data?.company;
-  const collegeRecords = useMemo(() => data?.collegeRecords || [], [data?.collegeRecords]);
+
+  const { data: filteredPlacementIntel } = useQuery({
+    queryKey: [
+      'company-placements',
+      company?.id,
+      stateFilter,
+      departmentFilter,
+      roleFilter,
+      typeFilter,
+    ],
+    queryFn: async () => {
+      const { data: res } = await api.get(`/placements/company/${company.id}`, {
+        params: {
+          state: stateFilter !== 'all' ? stateFilter : undefined,
+          department: departmentFilter !== 'all' ? departmentFilter : undefined,
+          role: roleFilter !== 'all' ? roleFilter : undefined,
+          recruitmentType: typeFilter !== 'all' ? typeFilter : undefined,
+        },
+      });
+      return res.data;
+    },
+    enabled: Boolean(company?.id),
+  });
+
+  const collegeRecords = useMemo(
+    () => filteredPlacementIntel?.records ?? data?.collegeRecords ?? [],
+    [filteredPlacementIntel?.records, data?.collegeRecords]
+  );
+  const placementFacets = filteredPlacementIntel?.facets || {
+    states: [],
+    departments: [],
+    roles: [],
+    recruitmentTypes: [],
+  };
   const groupedQuestions = data?.groupedQuestions || [];
   const experiences = data?.experiences || [];
   const drives = data?.drives || [];
@@ -252,7 +291,11 @@ export function CompanyDetailPage() {
 
       {activeTab === 'college-records' && (
         <div className="space-y-5">
-          {collegeRecords.length === 0 ? (
+          {collegeRecords.length === 0 &&
+          stateFilter === 'all' &&
+          departmentFilter === 'all' &&
+          roleFilter === 'all' &&
+          typeFilter === 'all' ? (
             <EmptyState
               icon={FileCheck2}
               title="Placement information is not available yet."
@@ -260,33 +303,97 @@ export function CompanyDetailPage() {
             />
           ) : (
             <>
-              {/* College & Year Selectors */}
+              {/* State, Department, Role & Recruitment Type Filters */}
               <Card>
-                <CardContent className="p-5 grid md:grid-cols-3 gap-4 items-end">
-                  <div className="md:col-span-2">
-                    <Select
-                      label="Select College"
-                      aria-label="Select College"
-                      value={selectedCollegeId}
-                      onChange={(e) => setSelectedCollegeId(e.target.value)}
-                      options={uniqueColleges.map((col) => ({
-                        value: col.id,
-                        label: `${col.name} (${col.location})`,
-                      }))}
-                    />
-                  </div>
+                <CardContent className="p-4 grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
                   <Select
-                    label="Recruitment Year"
-                    aria-label="Recruitment Year"
-                    value={selectedYear}
-                    onChange={(e) => setSelectedYear(e.target.value)}
-                    options={recordsForSelectedCollege.map((rec) => ({
-                      value: String(rec.recruitmentYear),
-                      label: `${rec.recruitmentYear} (${rec.academicYear})`,
-                    }))}
+                    label="Filter by State"
+                    aria-label="Filter by State"
+                    value={stateFilter}
+                    onChange={(e) => setStateFilter(e.target.value)}
+                    options={[
+                      { value: 'all', label: 'All States' },
+                      ...(placementFacets.states || []).map((st) => ({ value: st, label: st })),
+                    ]}
+                  />
+                  <Select
+                    label="Filter by Department"
+                    aria-label="Filter by Department"
+                    value={departmentFilter}
+                    onChange={(e) => setDepartmentFilter(e.target.value)}
+                    options={[
+                      { value: 'all', label: 'All Departments' },
+                      ...(placementFacets.departments || []).map((d) => ({ value: d, label: d })),
+                    ]}
+                  />
+                  <Select
+                    label="Filter by Role"
+                    aria-label="Filter by Role"
+                    value={roleFilter}
+                    onChange={(e) => setRoleFilter(e.target.value)}
+                    options={[
+                      { value: 'all', label: 'All Roles' },
+                      ...(placementFacets.roles || []).map((r) => ({ value: r, label: r })),
+                    ]}
+                  />
+                  <Select
+                    label="Recruitment Type"
+                    aria-label="Recruitment Type"
+                    value={typeFilter}
+                    onChange={(e) => setTypeFilter(e.target.value)}
+                    options={[
+                      { value: 'all', label: 'All Recruitment Types' },
+                      { value: 'on_campus', label: 'On-Campus' },
+                      { value: 'off_campus', label: 'Off-Campus' },
+                      { value: 'internship', label: 'Internship' },
+                      { value: 'pool_campus', label: 'Pool Campus' },
+                    ]}
                   />
                 </CardContent>
               </Card>
+
+              {collegeRecords.length === 0 ? (
+                <EmptyState
+                  icon={FileCheck2}
+                  title="No records match your filters"
+                  description="Try clearing your State, Department, Role, or Recruitment Type filter."
+                  actionLabel="Clear Filters"
+                  onAction={() => {
+                    setStateFilter('all');
+                    setDepartmentFilter('all');
+                    setRoleFilter('all');
+                    setTypeFilter('all');
+                  }}
+                />
+              ) : (
+                <>
+                  {/* College & Year Selectors */}
+                  <Card>
+                    <CardContent className="p-5 grid md:grid-cols-3 gap-4 items-end">
+                      <div className="md:col-span-2">
+                        <Select
+                          label="Select College"
+                          aria-label="Select College"
+                          value={selectedCollegeId}
+                          onChange={(e) => setSelectedCollegeId(e.target.value)}
+                          options={uniqueColleges.map((col) => ({
+                            value: col.id,
+                            label: `${col.name} (${col.location})`,
+                          }))}
+                        />
+                      </div>
+                      <Select
+                        label="Recruitment Year"
+                        aria-label="Recruitment Year"
+                        value={selectedYear}
+                        onChange={(e) => setSelectedYear(e.target.value)}
+                        options={recordsForSelectedCollege.map((rec) => ({
+                          value: String(rec.recruitmentYear),
+                          label: `${rec.recruitmentYear} (${rec.academicYear})`,
+                        }))}
+                      />
+                    </CardContent>
+                  </Card>
 
               {selectedRecord && (
                 <div className="space-y-5">
@@ -296,11 +403,24 @@ export function CompanyDetailPage() {
                       <div className="flex flex-wrap items-start justify-between gap-4">
                         <div className="space-y-1">
                           <div className="flex flex-wrap items-center gap-2">
-                            <h2 className="text-lg font-extrabold">{selectedRecord.college.name}</h2>
+                            <Link
+                              to={`/colleges/${selectedRecord.college.id}`}
+                              className="text-lg font-extrabold text-indigo-700 dark:text-indigo-300 hover:underline"
+                            >
+                              {selectedRecord.college.name}
+                            </Link>
                             <Badge variant={verificationBadgeVariant(selectedRecord.verificationStatus)}>
                               <ShieldCheck className="h-3 w-3" aria-hidden="true" />
                               {selectedRecord.verificationStatus}
                             </Badge>
+                            <Badge variant="neutral" className="capitalize">
+                              {(selectedRecord.recruitmentType || 'on_campus').replace(/_/g, ' ')}
+                            </Badge>
+                            {selectedRecord.dataClassification && (
+                              <Badge variant="primary" className="capitalize">
+                                {selectedRecord.dataClassification.replace(/_/g, ' ')}
+                              </Badge>
+                            )}
                           </div>
                           <p className="text-xs text-slate-500 dark:text-slate-400">
                             {selectedRecord.college.location} &bull; Academic Year:{' '}
@@ -319,14 +439,22 @@ export function CompanyDetailPage() {
                           )}
                         </div>
 
-                        {(selectedRecord.sourceUrl || selectedRecord.sourceDocument?.sourceUrl) && (
+                        {(selectedRecord.sourceUrl ||
+                          selectedRecord.sourceDocument?.sourceUrl ||
+                          selectedRecord.sourceDocument?.hasUploadedFile) && (
                           <a
-                            href={selectedRecord.sourceUrl || selectedRecord.sourceDocument?.sourceUrl}
+                            href={
+                              selectedRecord.sourceDocument?.hasUploadedFile
+                                ? `${API_BASE_URL.replace(/\/$/, '')}/placements/evidence/${selectedRecord.sourceDocument.id}`
+                                : selectedRecord.sourceUrl || selectedRecord.sourceDocument?.sourceUrl
+                            }
                             target="_blank"
                             rel="noopener noreferrer"
                           >
                             <Button size="sm" variant="outline">
-                              Open Official Source
+                              {selectedRecord.sourceDocument?.hasUploadedFile
+                                ? 'View Official Evidence File'
+                                : 'Open Official Source'}
                               <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                             </Button>
                           </a>
@@ -421,6 +549,12 @@ export function CompanyDetailPage() {
                           <p className="text-[11px] font-semibold text-slate-500">Students Selected</p>
                           <p className="text-sm font-bold mt-1">
                             {formatMetricCount(selectedRecord.studentsSelected)}
+                          </p>
+                        </div>
+                        <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3.5">
+                          <p className="text-[11px] font-semibold text-slate-500">Students Placed</p>
+                          <p className="text-sm font-bold mt-1">
+                            {formatMetricCount(selectedRecord.studentsPlaced)}
                           </p>
                         </div>
                         <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3.5">
@@ -601,6 +735,8 @@ export function CompanyDetailPage() {
                     </CardContent>
                   </Card>
                 </div>
+              )}
+              </>
               )}
             </>
           )}

@@ -1,11 +1,26 @@
 import mongoose from 'mongoose';
 import { VERIFICATION_STATUSES } from './SourceDocument.js';
 
+export const PLACEMENT_DATA_CLASSIFICATIONS = [
+  'officially_verified',
+  'community_contributed',
+  'source_imported',
+  'demo_data',
+  'rejected',
+];
+
+export const RECRUITMENT_TYPES = ['on_campus', 'off_campus', 'internship', 'pool_campus'];
+
 export const packageDetailsSchema = new mongoose.Schema(
   {
     compensationType: {
       type: String,
       enum: ['annual_ctc', 'monthly_salary', 'monthly_stipend', 'mixed', 'unspecified'],
+      default: 'unspecified',
+    },
+    packagePeriod: {
+      type: String,
+      enum: ['annual', 'monthly', 'total_internship', 'unspecified'],
       default: 'unspecified',
     },
     currency: { type: String, trim: true, default: 'INR' },
@@ -15,6 +30,7 @@ export const packageDetailsSchema = new mongoose.Schema(
     fixedPay: { type: Number, min: 0, default: null },
     variablePay: { type: Number, min: 0, default: null },
     monthlySalary: { type: Number, min: 0, default: null },
+    internshipStipend: { type: Number, min: 0, default: null },
     notes: { type: String, trim: true, maxlength: 400, default: '' },
   },
   { _id: false }
@@ -83,8 +99,20 @@ const placementRecordSchema = new mongoose.Schema(
     },
     recruitmentYear: { type: Number, required: true, min: 2000, max: 2035, index: true },
     academicYear: { type: String, required: true, trim: true, maxlength: 20 },
+    recruitmentType: {
+      type: String,
+      enum: RECRUITMENT_TYPES,
+      default: 'on_campus',
+      index: true,
+    },
+    employmentType: { type: String, trim: true, maxlength: 80, default: 'Full Time' },
+    jobDescription: { type: String, trim: true, maxlength: 3000, default: '' },
+    jobLocations: { type: [String], default: [] },
+    department: { type: String, trim: true, maxlength: 140, default: '' },
+    eligibleDegrees: { type: [String], default: [] },
+    eligibleDepartments: { type: [String], default: [] },
 
-    // Distinct official placement facts — null always renders as "Not published by the college."
+    // Distinct official placement facts — null always renders as "Not Available" / "Not published"
     recruiterListed: { type: Boolean, default: false },
     campusDriveConfirmed: { type: Boolean, default: false },
     eligibleBranches: { type: [String], default: [] },
@@ -94,6 +122,8 @@ const placementRecordSchema = new mongoose.Schema(
     studentsShortlisted: { type: Number, min: 0, default: null },
     studentsSelected: { type: Number, min: 0, default: null },
     offersIssued: { type: Number, min: 0, default: null },
+    studentsPlaced: { type: Number, min: 0, default: null },
+    selectionProcessSummary: { type: String, trim: true, maxlength: 1200, default: '' },
 
     eligibility: {
       minCgpa: { type: Number, min: 0, max: 10, default: null },
@@ -117,6 +147,12 @@ const placementRecordSchema = new mongoose.Schema(
     sourceName: { type: String, trim: true, maxlength: 240, default: '' },
     sourceUrl: { type: String, trim: true, maxlength: 600, default: '' },
     sourcePublicationDate: { type: Date, default: null },
+    dataClassification: {
+      type: String,
+      enum: PLACEMENT_DATA_CLASSIFICATIONS,
+      default: 'officially_verified',
+      index: true,
+    },
     verificationStatus: {
       type: String,
       enum: VERIFICATION_STATUSES,
@@ -127,13 +163,41 @@ const placementRecordSchema = new mongoose.Schema(
     submittedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     verifiedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     verificationNotes: { type: String, trim: true, maxlength: 1000, default: '' },
+    revisionHistory: [
+      {
+        updatedAt: { type: Date, default: Date.now },
+        updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+        actorRole: { type: String, trim: true, default: '' },
+        summary: { type: String, trim: true, maxlength: 400, default: '' },
+        previousSnapshot: { type: mongoose.Schema.Types.Mixed, default: null },
+        _id: false,
+      },
+    ],
     isSample: { type: Boolean, default: false, index: true },
   },
   { timestamps: true }
 );
 
+placementRecordSchema.pre('save', function syncPlacementDerivedFields(next) {
+  if ((!this.eligibleDepartments || this.eligibleDepartments.length === 0) && this.eligibleBranches?.length) {
+    this.eligibleDepartments = [...this.eligibleBranches];
+  } else if (
+    (!this.eligibleBranches || this.eligibleBranches.length === 0) &&
+    this.eligibleDepartments?.length
+  ) {
+    this.eligibleBranches = [...this.eligibleDepartments];
+  }
+  if (this.isSample) {
+    this.dataClassification = 'demo_data';
+  } else if (this.verificationStatus === 'REJECTED') {
+    this.dataClassification = 'rejected';
+  }
+  next();
+});
+
 placementRecordSchema.index({ collegeId: 1, companyId: 1, recruitmentYear: 1 }, { unique: true });
 placementRecordSchema.index({ companyId: 1, verificationStatus: 1, recruitmentYear: -1 });
 placementRecordSchema.index({ collegeId: 1, verificationStatus: 1, recruitmentYear: -1 });
+placementRecordSchema.index({ collegeId: 1, dataClassification: 1, recruitmentYear: -1 });
 
 export const PlacementRecord = mongoose.model('PlacementRecord', placementRecordSchema);

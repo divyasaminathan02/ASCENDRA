@@ -22,6 +22,7 @@ import {
 import { api, getApiErrorMessage } from '@/api/client';
 import { useAuth } from '@/context/AuthContext';
 import { useTheme } from '@/context/ThemeContext';
+import { AdminReportUploadPanel } from '@/components/placements/AdminReportUploadPanel';
 import {
   Badge,
   Button,
@@ -64,16 +65,19 @@ export function AdminCollegePage() {
     companyId: '',
     recruitmentYear: '2025',
     academicYear: '2024-2025',
+    recruitmentType: 'on_campus',
     branchesText: '',
     studentsEligible: '',
     studentsAppeared: '',
     studentsSelected: '',
     offersIssued: '',
+    studentsPlaced: '',
     minCgpa: '',
     backlogPolicy: '',
     roleTitle: '',
     minCtc: '',
     maxCtc: '',
+    internshipStipend: '',
     roundsText: 'Online Assessment | Technical Interview | HR Interview',
     sourceName: '',
     sourceUrl: '',
@@ -274,9 +278,10 @@ export function AdminCollegePage() {
   });
 
   const createPlacementRecordMutation = useMutation({
-    mutationFn: (payload) => api.post('/admin/placement-records', payload),
+    mutationFn: (payload) => api.post('/admin/placements', payload),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['admin-placement-records'] });
+      queryClient.invalidateQueries({ queryKey: ['college-placement-intel'] });
       queryClient.invalidateQueries({ queryKey: ['companies'] });
       queryClient.invalidateQueries({ queryKey: ['admin-audit'] });
       setRecordForm((prev) => ({
@@ -286,11 +291,13 @@ export function AdminCollegePage() {
         studentsAppeared: '',
         studentsSelected: '',
         offersIssued: '',
+        studentsPlaced: '',
         minCgpa: '',
         backlogPolicy: '',
         roleTitle: '',
         minCtc: '',
         maxCtc: '',
+        internshipStipend: '',
       }));
       toast({ title: 'Placement record saved', type: 'success' });
     },
@@ -469,6 +476,7 @@ export function AdminCollegePage() {
 
       {tab === 'placement-records' && (
         <div className="grid lg:grid-cols-5 gap-6">
+          <AdminReportUploadPanel catalogCompanies={companiesData?.items || []} />
           <Card className="lg:col-span-2">
             <CardHeader>
               <CardTitle>Publish College Placement Record</CardTitle>
@@ -499,24 +507,38 @@ export function AdminCollegePage() {
                     }));
                   const minCtcNum = recordForm.minCtc !== '' ? Number(recordForm.minCtc) : null;
                   const maxCtcNum = recordForm.maxCtc !== '' ? Number(recordForm.maxCtc) : null;
+                  const stipendNum =
+                    recordForm.internshipStipend !== '' ? Number(recordForm.internshipStipend) : null;
                   const pkgSummary =
-                    minCtcNum !== null || maxCtcNum !== null
+                    stipendNum !== null && minCtcNum === null && maxCtcNum === null
                       ? {
-                          compensationType: 'annual_ctc',
+                          compensationType: 'monthly_stipend',
+                          packagePeriod: 'monthly',
                           currency: 'INR',
-                          unitLabel: 'LPA',
-                          minCtc: minCtcNum ?? maxCtcNum,
-                          maxCtc: maxCtcNum ?? minCtcNum,
+                          unitLabel: 'Month',
+                          internshipStipend: stipendNum,
                         }
-                      : { compensationType: 'unspecified' };
+                      : minCtcNum !== null || maxCtcNum !== null
+                        ? {
+                            compensationType: 'annual_ctc',
+                            packagePeriod: 'annual',
+                            currency: 'INR',
+                            unitLabel: 'LPA',
+                            minCtc: minCtcNum ?? maxCtcNum,
+                            maxCtc: maxCtcNum ?? minCtcNum,
+                            internshipStipend: stipendNum,
+                          }
+                        : { compensationType: 'unspecified' };
 
                   createPlacementRecordMutation.mutate({
                     companyId: recordForm.companyId || companiesData?.items?.[0]?.id,
                     recruitmentYear: Number(recordForm.recruitmentYear),
                     academicYear: recordForm.academicYear,
+                    recruitmentType: recordForm.recruitmentType || 'on_campus',
                     recruiterListed: true,
                     campusDriveConfirmed: true,
                     eligibleBranches: branches,
+                    eligibleDepartments: branches,
                     studentsEligible:
                       recordForm.studentsEligible !== '' ? Number(recordForm.studentsEligible) : null,
                     studentsAppeared:
@@ -525,6 +547,8 @@ export function AdminCollegePage() {
                       recordForm.studentsSelected !== '' ? Number(recordForm.studentsSelected) : null,
                     offersIssued:
                       recordForm.offersIssued !== '' ? Number(recordForm.offersIssued) : null,
+                    studentsPlaced:
+                      recordForm.studentsPlaced !== '' ? Number(recordForm.studentsPlaced) : null,
                     eligibility: {
                       minCgpa: recordForm.minCgpa !== '' ? Number(recordForm.minCgpa) : null,
                       backlogPolicy: recordForm.backlogPolicy,
@@ -578,6 +602,29 @@ export function AdminCollegePage() {
                     onChange={(e) => setRecordForm({ ...recordForm, academicYear: e.target.value })}
                   />
                 </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <Select
+                    label="Recruitment Type"
+                    value={recordForm.recruitmentType}
+                    onChange={(e) =>
+                      setRecordForm({ ...recordForm, recruitmentType: e.target.value })
+                    }
+                    options={[
+                      { value: 'on_campus', label: 'On-Campus' },
+                      { value: 'off_campus', label: 'Off-Campus' },
+                      { value: 'internship', label: 'Internship' },
+                      { value: 'pool_campus', label: 'Pool Campus' },
+                    ]}
+                  />
+                  <Input
+                    label="Students Placed (distinct from offers)"
+                    type="number"
+                    value={recordForm.studentsPlaced}
+                    onChange={(e) =>
+                      setRecordForm({ ...recordForm, studentsPlaced: e.target.value })
+                    }
+                  />
+                </div>
                 <Input
                   label="Eligible Branches (comma-separated, leave blank if unpublished)"
                   placeholder="CSE, ECE, IT"
@@ -623,20 +670,28 @@ export function AdminCollegePage() {
                   value={recordForm.roleTitle}
                   onChange={(e) => setRecordForm({ ...recordForm, roleTitle: e.target.value })}
                 />
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-3 gap-3">
                   <Input
-                    label="Min CTC LPA (optional)"
+                    label="Min CTC LPA"
                     type="number"
                     step="0.1"
                     value={recordForm.minCtc}
                     onChange={(e) => setRecordForm({ ...recordForm, minCtc: e.target.value })}
                   />
                   <Input
-                    label="Max CTC LPA (optional)"
+                    label="Max CTC LPA"
                     type="number"
                     step="0.1"
                     value={recordForm.maxCtc}
                     onChange={(e) => setRecordForm({ ...recordForm, maxCtc: e.target.value })}
+                  />
+                  <Input
+                    label="Stipend (₹/mo)"
+                    type="number"
+                    value={recordForm.internshipStipend}
+                    onChange={(e) =>
+                      setRecordForm({ ...recordForm, internshipStipend: e.target.value })
+                    }
                   />
                 </div>
                 <Input

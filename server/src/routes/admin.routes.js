@@ -16,7 +16,9 @@ import {
   Notification,
   PlacementDrive,
   PlacementRecord,
+  PLACEMENT_DATA_CLASSIFICATIONS,
   Question,
+  RECRUITMENT_TYPES,
   Round,
   SourceDocument,
   User,
@@ -27,6 +29,12 @@ import { serializeUser } from '../utils/serializeUser.js';
 import { recordAudit } from '../utils/audit.js';
 import { buildPaginationMeta, parsePagination } from '../utils/pagination.js';
 import { buildCsv, parseCsvText } from '../utils/csv.js';
+import { buildRevisionSnapshot, serializePlacementRecord } from '../services/placementIntelligence.service.js';
+import {
+  evidenceUpload,
+  extractPlacementReportData,
+  saveEvidenceDocumentFile,
+} from '../services/placementReportParser.service.js';
 
 const router = express.Router();
 router.use(requireAuth, scopeCollege, requireRole('admin', 'superadmin'));
@@ -57,6 +65,11 @@ const sourceDocSchema = z.object({
     .enum([
       'official_placement_portal',
       'annual_placement_report',
+      'company_wise_report',
+      'department_report',
+      'placement_brochure',
+      'official_notice',
+      'recruitment_announcement',
       'official_pdf',
       'placement_cell_submission',
       'nirf_report',
@@ -76,6 +89,10 @@ const packageSchema = z
     compensationType: z
       .enum(['annual_ctc', 'monthly_salary', 'monthly_stipend', 'mixed', 'unspecified'])
       .default('unspecified'),
+    packagePeriod: z
+      .enum(['annual', 'monthly', 'total_internship', 'unspecified'])
+      .optional()
+      .default('unspecified'),
     currency: z.string().trim().default('INR'),
     unitLabel: z.string().trim().default('LPA'),
     minCtc: z.coerce.number().min(0).nullable().optional(),
@@ -83,6 +100,7 @@ const packageSchema = z
     fixedPay: z.coerce.number().min(0).nullable().optional(),
     variablePay: z.coerce.number().min(0).nullable().optional(),
     monthlySalary: z.coerce.number().min(0).nullable().optional(),
+    internshipStipend: z.coerce.number().min(0).nullable().optional(),
     notes: z.string().trim().max(400).optional().default(''),
   })
   .optional();
@@ -91,6 +109,13 @@ const placementRecordSchema = z.object({
   companyId: z.string().trim().min(1),
   recruitmentYear: z.coerce.number().int().min(2000).max(2035),
   academicYear: z.string().trim().min(4).max(20),
+  recruitmentType: z.enum(RECRUITMENT_TYPES).optional().default('on_campus'),
+  employmentType: z.string().trim().max(80).optional().default('Full Time'),
+  jobDescription: z.string().trim().max(3000).optional().default(''),
+  jobLocations: z.array(z.string().trim()).optional().default([]),
+  department: z.string().trim().max(140).optional().default(''),
+  eligibleDegrees: z.array(z.string().trim()).optional().default([]),
+  eligibleDepartments: z.array(z.string().trim()).optional().default([]),
   recruiterListed: z.boolean().default(true),
   campusDriveConfirmed: z.boolean().default(true),
   eligibleBranches: z.array(z.string().trim()).optional().default([]),
@@ -100,6 +125,8 @@ const placementRecordSchema = z.object({
   studentsShortlisted: z.coerce.number().int().min(0).nullable().optional(),
   studentsSelected: z.coerce.number().int().min(0).nullable().optional(),
   offersIssued: z.coerce.number().int().min(0).nullable().optional(),
+  studentsPlaced: z.coerce.number().int().min(0).nullable().optional(),
+  selectionProcessSummary: z.string().trim().max(1200).optional().default(''),
   eligibility: z
     .object({
       minCgpa: z.coerce.number().min(0).max(10).nullable().optional(),
@@ -152,11 +179,14 @@ const placementRecordSchema = z.object({
     .default([]),
   sourceDocumentId: z.string().trim().optional().nullable(),
   sourceName: z.string().trim().min(2).max(240),
-  sourceUrl: z.string().trim().url('Official source URL is required').max(600),
+  sourceUrl: z.string().trim().max(600).optional().default(''),
   sourcePublicationDate: z.string().optional().nullable(),
+  dataClassification: z.enum(PLACEMENT_DATA_CLASSIFICATIONS).optional(),
   verificationStatus: z.enum(VERIFICATION_STATUSES).default('PENDING'),
   verificationNotes: z.string().trim().max(1000).optional().default(''),
 });
+
+const placementRecordPatchSchema = placementRecordSchema.omit({ companyId: true }).partial();
 
 const verifyRecordSchema = z.object({
   verificationStatus: z.enum(VERIFICATION_STATUSES),
@@ -850,25 +880,38 @@ router.post('/placement-records', validate({ body: placementRecordSchema }), asy
       companyId: company._id,
       recruitmentYear: req.body.recruitmentYear,
       academicYear: req.body.academicYear,
+      recruitmentType: req.body.recruitmentType || 'on_campus',
+      employmentType: req.body.employmentType || 'Full Time',
+      jobDescription: req.body.jobDescription || '',
+      jobLocations: req.body.jobLocations || [],
+      department: req.body.department || '',
+      eligibleDegrees: req.body.eligibleDegrees || [],
+      eligibleDepartments:
+        req.body.eligibleDepartments?.length ? req.body.eligibleDepartments : req.body.eligibleBranches || [],
       recruiterListed: req.body.recruiterListed,
       campusDriveConfirmed: req.body.campusDriveConfirmed,
-      eligibleBranches: req.body.eligibleBranches || [],
+      eligibleBranches:
+        req.body.eligibleBranches?.length ? req.body.eligibleBranches : req.body.eligibleDepartments || [],
       studentsEligible: req.body.studentsEligible ?? null,
       studentsRegistered: req.body.studentsRegistered ?? null,
       studentsAppeared: req.body.studentsAppeared ?? null,
       studentsShortlisted: req.body.studentsShortlisted ?? null,
       studentsSelected: req.body.studentsSelected ?? null,
       offersIssued: req.body.offersIssued ?? null,
+      studentsPlaced: req.body.studentsPlaced ?? null,
+      selectionProcessSummary: req.body.selectionProcessSummary || '',
       eligibility: req.body.eligibility || {},
       roles: req.body.roles || [],
       packageSummary: req.body.packageSummary || { compensationType: 'unspecified' },
       rounds: (req.body.rounds || []).sort((a, b) => a.order - b.order),
       sourceDocumentId: sourceDocId,
       sourceName: req.body.sourceName,
-      sourceUrl: req.body.sourceUrl,
+      sourceUrl: req.body.sourceUrl || '',
       sourcePublicationDate: req.body.sourcePublicationDate
         ? new Date(req.body.sourcePublicationDate)
         : null,
+      dataClassification:
+        req.body.dataClassification || (isVerified ? 'officially_verified' : 'source_imported'),
       verificationStatus: req.body.verificationStatus,
       lastVerifiedAt: isVerified ? new Date() : null,
       submittedBy: req.user._id,
@@ -957,6 +1000,606 @@ router.delete('/placement-records/:id', async (req, res, next) => {
     next(err);
   }
 });
+
+// Phase 3 College Admin REST aliases & Upload/Extraction/Confirmation workflow (strictly college-isolated)
+router.get('/placements', async (req, res, next) => {
+  try {
+    const { page, limit, skip } = parsePagination(req.query, 15, 60);
+    const filter = { ...req.collegeFilter, isSample: { $ne: true } };
+    if (req.query.status && req.query.status !== 'all') {
+      filter.verificationStatus = req.query.status;
+    }
+    if (req.query.year && req.query.year !== 'all') {
+      filter.recruitmentYear = Number(req.query.year);
+    }
+
+    const [items, total, pendingCount, verifiedCount] = await Promise.all([
+      PlacementRecord.find(filter)
+        .populate('companyId', 'name slug domain primaryCategory industry website logoUrl')
+        .populate(
+          'sourceDocumentId',
+          'title sourceUrl verificationStatus academicYear documentType originalFileName fileStoragePath'
+        )
+        .sort({ recruitmentYear: -1, updatedAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+      PlacementRecord.countDocuments(filter),
+      PlacementRecord.countDocuments({ ...req.collegeFilter, isSample: { $ne: true }, verificationStatus: 'PENDING' }),
+      PlacementRecord.countDocuments({ ...req.collegeFilter, isSample: { $ne: true }, verificationStatus: 'VERIFIED' }),
+    ]);
+
+    res.json({
+      success: true,
+      data: {
+        items: items.map(serializePlacementRecord),
+        summary: { total, pendingCount, verifiedCount },
+        pagination: buildPaginationMeta({ page, limit, total }),
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/placements', validate({ body: placementRecordSchema }), async (req, res, next) => {
+  try {
+    const company = await Company.findOne({
+      _id: req.body.companyId,
+      $or: [{ isGlobalCatalog: true }, { ...req.collegeFilter }],
+    });
+    if (!company) {
+      throw Errors.notFound('Company not found in global catalog or your college.');
+    }
+
+    const duplicate = await PlacementRecord.findOne({
+      collegeId: req.collegeId,
+      companyId: company._id,
+      recruitmentYear: req.body.recruitmentYear,
+    });
+    if (duplicate) {
+      throw Errors.conflict(
+        `A placement record for ${company.name} in ${req.body.recruitmentYear} already exists for your college.`
+      );
+    }
+
+    let sourceDocId = req.body.sourceDocumentId || null;
+    if (sourceDocId) {
+      const sd = await SourceDocument.findOne({ _id: sourceDocId, ...req.collegeFilter });
+      if (!sd) throw Errors.notFound('Referenced source document not found in your college.');
+    } else {
+      const autoDoc = await SourceDocument.create({
+        collegeId: req.collegeId,
+        title: req.body.sourceName,
+        documentType: 'placement_cell_submission',
+        sourceUrl: req.body.sourceUrl || '',
+        academicYear: req.body.academicYear,
+        publicationDate: req.body.sourcePublicationDate
+          ? new Date(req.body.sourcePublicationDate)
+          : null,
+        uploadedBy: req.user._id,
+        verificationStatus: req.body.verificationStatus,
+        lastVerifiedAt: req.body.verificationStatus === 'VERIFIED' ? new Date() : null,
+        verifiedBy: req.body.verificationStatus === 'VERIFIED' ? req.user._id : null,
+      });
+      sourceDocId = autoDoc._id;
+    }
+
+    const isVerified = req.body.verificationStatus === 'VERIFIED';
+    const record = await PlacementRecord.create({
+      collegeId: req.collegeId,
+      companyId: company._id,
+      recruitmentYear: req.body.recruitmentYear,
+      academicYear: req.body.academicYear,
+      recruitmentType: req.body.recruitmentType || 'on_campus',
+      employmentType: req.body.employmentType || 'Full Time',
+      jobDescription: req.body.jobDescription || '',
+      jobLocations: req.body.jobLocations || [],
+      department: req.body.department || '',
+      eligibleDegrees: req.body.eligibleDegrees || [],
+      eligibleDepartments:
+        req.body.eligibleDepartments?.length ? req.body.eligibleDepartments : req.body.eligibleBranches || [],
+      eligibleBranches:
+        req.body.eligibleBranches?.length ? req.body.eligibleBranches : req.body.eligibleDepartments || [],
+      recruiterListed: req.body.recruiterListed,
+      campusDriveConfirmed: req.body.campusDriveConfirmed,
+      studentsEligible: req.body.studentsEligible ?? null,
+      studentsRegistered: req.body.studentsRegistered ?? null,
+      studentsAppeared: req.body.studentsAppeared ?? null,
+      studentsShortlisted: req.body.studentsShortlisted ?? null,
+      studentsSelected: req.body.studentsSelected ?? null,
+      offersIssued: req.body.offersIssued ?? null,
+      studentsPlaced: req.body.studentsPlaced ?? null,
+      selectionProcessSummary: req.body.selectionProcessSummary || '',
+      eligibility: req.body.eligibility || {},
+      roles: req.body.roles || [],
+      packageSummary: req.body.packageSummary || { compensationType: 'unspecified' },
+      rounds: (req.body.rounds || []).sort((a, b) => a.order - b.order),
+      sourceDocumentId: sourceDocId,
+      sourceName: req.body.sourceName,
+      sourceUrl: req.body.sourceUrl || '',
+      sourcePublicationDate: req.body.sourcePublicationDate
+        ? new Date(req.body.sourcePublicationDate)
+        : null,
+      dataClassification:
+        req.body.dataClassification || (isVerified ? 'officially_verified' : 'source_imported'),
+      verificationStatus: req.body.verificationStatus,
+      lastVerifiedAt: isVerified ? new Date() : null,
+      submittedBy: req.user._id,
+      verifiedBy: isVerified ? req.user._id : null,
+      verificationNotes: req.body.verificationNotes || '',
+      isSample: false,
+    });
+
+    await recordAudit({
+      collegeId: req.collegeId,
+      actorId: req.user._id,
+      actorRole: req.user.role,
+      action: 'PLACEMENT_RECORD_CREATED',
+      resourceType: 'PlacementRecord',
+      resourceId: record._id,
+      metadata: { company: company.name, year: record.recruitmentYear, status: record.verificationStatus },
+      req,
+    });
+
+    const populated = await PlacementRecord.findById(record._id)
+      .populate('companyId', 'name slug domain primaryCategory industry website logoUrl')
+      .populate('sourceDocumentId', 'title sourceUrl verificationStatus academicYear documentType originalFileName fileStoragePath')
+      .lean();
+    res.status(201).json({ success: true, data: serializePlacementRecord(populated) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/placements/:id', validate({ body: placementRecordPatchSchema }), async (req, res, next) => {
+  try {
+    const existing = await PlacementRecord.findOne({ _id: req.params.id, ...req.collegeFilter });
+    if (!existing) {
+      throw Errors.notFound('Placement record not found in your college.');
+    }
+
+    const previousSnapshot = buildRevisionSnapshot(existing);
+    const updatableFields = [
+      'recruitmentYear',
+      'academicYear',
+      'recruitmentType',
+      'employmentType',
+      'jobDescription',
+      'jobLocations',
+      'department',
+      'eligibleDegrees',
+      'eligibleDepartments',
+      'eligibleBranches',
+      'recruiterListed',
+      'campusDriveConfirmed',
+      'studentsEligible',
+      'studentsRegistered',
+      'studentsAppeared',
+      'studentsShortlisted',
+      'studentsSelected',
+      'offersIssued',
+      'studentsPlaced',
+      'selectionProcessSummary',
+      'eligibility',
+      'roles',
+      'packageSummary',
+      'rounds',
+      'sourceName',
+      'sourceUrl',
+      'verificationStatus',
+      'verificationNotes',
+      'dataClassification',
+    ];
+
+    for (const field of updatableFields) {
+      if (req.body[field] !== undefined) {
+        existing[field] = req.body[field];
+      }
+    }
+    if (req.body.verificationStatus === 'VERIFIED') {
+      existing.lastVerifiedAt = new Date();
+      existing.verifiedBy = req.user._id;
+      if (!req.body.dataClassification) {
+        existing.dataClassification = 'officially_verified';
+      }
+    }
+
+    existing.revisionHistory.push({
+      updatedAt: new Date(),
+      updatedBy: req.user._id,
+      actorRole: req.user.role,
+      summary: req.body.verificationNotes || 'Updated by authorized college administrator',
+      previousSnapshot,
+    });
+    await existing.save();
+
+    await recordAudit({
+      collegeId: req.collegeId,
+      actorId: req.user._id,
+      actorRole: req.user.role,
+      action: 'PLACEMENT_RECORD_UPDATED',
+      resourceType: 'PlacementRecord',
+      resourceId: existing._id,
+      metadata: { year: existing.recruitmentYear, verificationStatus: existing.verificationStatus },
+      req,
+    });
+
+    const populated = await PlacementRecord.findById(existing._id)
+      .populate('companyId', 'name slug domain primaryCategory industry website logoUrl')
+      .populate('sourceDocumentId', 'title sourceUrl verificationStatus academicYear documentType originalFileName fileStoragePath')
+      .lean();
+    res.json({ success: true, data: serializePlacementRecord(populated) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/placements/:id/evidence', evidenceUpload.single('file'), async (req, res, next) => {
+  try {
+    const existing = await PlacementRecord.findOne({ _id: req.params.id, ...req.collegeFilter });
+    if (!existing) {
+      throw Errors.notFound('Placement record not found in your college.');
+    }
+    if (!req.file && !req.body?.sourceUrl) {
+      throw Errors.badRequest('Upload a PDF/XLSX/CSV evidence file or provide an official source URL.');
+    }
+
+    let fileMeta = {};
+    if (req.file) {
+      fileMeta = await saveEvidenceDocumentFile(req.file, req.collegeId);
+    }
+
+    const doc = await SourceDocument.create({
+      collegeId: req.collegeId,
+      title:
+        String(req.body?.title || '').trim() ||
+        existing.sourceName ||
+        `Placement Evidence (${existing.academicYear})`,
+      documentType: req.body?.documentType || 'official_placement_portal',
+      sourceUrl: String(req.body?.sourceUrl || existing.sourceUrl || '').trim(),
+      academicYear: existing.academicYear,
+      publisher: String(req.body?.publisher || 'College Placement Cell').trim(),
+      uploadedBy: req.user._id,
+      verificationStatus: existing.verificationStatus === 'VERIFIED' ? 'VERIFIED' : 'PENDING',
+      lastVerifiedAt: existing.verificationStatus === 'VERIFIED' ? new Date() : null,
+      verifiedBy: existing.verificationStatus === 'VERIFIED' ? req.user._id : null,
+      notes: String(req.body?.notes || '').trim(),
+      ...fileMeta,
+    });
+
+    const previousSnapshot = buildRevisionSnapshot(existing);
+    existing.sourceDocumentId = doc._id;
+    if (doc.sourceUrl) existing.sourceUrl = doc.sourceUrl;
+    if (doc.title) existing.sourceName = doc.title;
+    existing.revisionHistory.push({
+      updatedAt: new Date(),
+      updatedBy: req.user._id,
+      actorRole: req.user.role,
+      summary: `Attached evidence document (${doc.originalFileName || doc.sourceUrl})`,
+      previousSnapshot,
+    });
+    await existing.save();
+
+    await recordAudit({
+      collegeId: req.collegeId,
+      actorId: req.user._id,
+      actorRole: req.user.role,
+      action: 'PLACEMENT_EVIDENCE_ATTACHED',
+      resourceType: 'PlacementRecord',
+      resourceId: existing._id,
+      metadata: { sourceDocumentId: doc._id.toString(), originalFileName: doc.originalFileName || '' },
+      req,
+    });
+
+    res.status(201).json({
+      success: true,
+      data: {
+        recordId: existing._id.toString(),
+        sourceDocument: { ...doc.toObject(), id: doc._id.toString() },
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Upload official placement report (PDF, XLSX, CSV), extract candidates without auto-publishing
+router.post('/placement-reports/upload', evidenceUpload.single('file'), async (req, res, next) => {
+  try {
+    if (!req.file) {
+      throw Errors.badRequest('Please upload a PDF, XLSX, or CSV placement report file.');
+    }
+
+    const fileMeta = await saveEvidenceDocumentFile(req.file, req.collegeId);
+    const extracted = await extractPlacementReportData({
+      buffer: req.file.buffer,
+      ext: fileMeta.fileExtension,
+      originalName: fileMeta.originalFileName,
+      academicYearHint: String(req.body?.academicYear || ''),
+    });
+
+    const doc = await SourceDocument.create({
+      collegeId: req.collegeId,
+      title:
+        String(req.body?.title || '').trim() ||
+        fileMeta.originalFileName ||
+        'Official Placement Report Upload',
+      documentType: req.body?.documentType || 'annual_placement_report',
+      sourceUrl: String(req.body?.sourceUrl || '').trim(),
+      academicYear:
+        String(req.body?.academicYear || '').trim() || extracted.detectedAcademicYear || '',
+      publisher: String(req.body?.publisher || 'College Placement Cell').trim(),
+      uploadedBy: req.user._id,
+      verificationStatus: 'PENDING',
+      extractionStatus: extracted.extractionStatus,
+      extractedTextPreview: extracted.extractedTextPreview,
+      extractedSummary: {
+        detectedAcademicYear: extracted.detectedAcademicYear,
+        detectedRecruitmentYear: extracted.detectedRecruitmentYear,
+        extractedCompanies: extracted.extractedCompanies,
+        extractedDepartments: extracted.extractedDepartments,
+        extractionWarnings: extracted.extractionWarnings,
+      },
+      notes: String(req.body?.notes || '').trim(),
+      ...fileMeta,
+    });
+
+    await recordAudit({
+      collegeId: req.collegeId,
+      actorId: req.user._id,
+      actorRole: req.user.role,
+      action: 'PLACEMENT_REPORT_UPLOADED',
+      resourceType: 'SourceDocument',
+      resourceId: doc._id,
+      metadata: {
+        fileName: doc.originalFileName,
+        extractedCompaniesCount: extracted.extractedCompanies.length,
+        extractedDepartmentsCount: extracted.extractedDepartments.length,
+      },
+      req,
+    });
+
+    res.status(201).json({
+      success: true,
+      data: {
+        ...doc.toObject(),
+        id: doc._id.toString(),
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Explicit administrator review & confirmation before creating/updating official placement records
+const publishExtractedSchema = z.object({
+  academicYear: z.string().trim().min(4).max(20),
+  recruitmentYear: z.coerce.number().int().min(2000).max(2035),
+  markAsVerified: z.boolean().default(false),
+  companyRows: z
+    .array(
+      z.object({
+        matchedCompanyId: z.string().trim().min(1),
+        recruitmentType: z.enum(RECRUITMENT_TYPES).optional().default('on_campus'),
+        roleTitle: z.string().trim().max(160).optional().default(''),
+        department: z.string().trim().max(140).optional().default(''),
+        eligibleBranches: z.array(z.string().trim()).optional().default([]),
+        studentsEligible: z.coerce.number().int().min(0).nullable().optional(),
+        studentsAppeared: z.coerce.number().int().min(0).nullable().optional(),
+        studentsSelected: z.coerce.number().int().min(0).nullable().optional(),
+        offersIssued: z.coerce.number().int().min(0).nullable().optional(),
+        studentsPlaced: z.coerce.number().int().min(0).nullable().optional(),
+        minCgpa: z.coerce.number().min(0).max(10).nullable().optional(),
+        minPackageLpa: z.coerce.number().min(0).nullable().optional(),
+        maxPackageLpa: z.coerce.number().min(0).nullable().optional(),
+        internshipStipendMonthly: z.coerce.number().min(0).nullable().optional(),
+        compensationType: z
+          .enum(['annual_ctc', 'monthly_salary', 'monthly_stipend', 'mixed', 'unspecified'])
+          .optional()
+          .default('unspecified'),
+      })
+    )
+    .optional()
+    .default([]),
+  departmentRows: z
+    .array(
+      z.object({
+        department: z.string().trim().min(2).max(120),
+        degree: z.string().trim().max(60).optional().default(''),
+        eligibleStudents: z.coerce.number().int().min(0).nullable().optional(),
+        studentsPlaced: z.coerce.number().int().min(0).nullable().optional(),
+        totalOffers: z.coerce.number().int().min(0).nullable().optional(),
+        placementPercentage: z.coerce.number().min(0).max(100).nullable().optional(),
+        highestPackageLpa: z.coerce.number().min(0).nullable().optional(),
+        averagePackageLpa: z.coerce.number().min(0).nullable().optional(),
+        medianPackageLpa: z.coerce.number().min(0).nullable().optional(),
+        recruitingCompaniesCount: z.coerce.number().int().min(0).nullable().optional(),
+      })
+    )
+    .optional()
+    .default([]),
+});
+
+router.post(
+  '/placement-reports/:docId/publish',
+  validate({ body: publishExtractedSchema }),
+  async (req, res, next) => {
+    try {
+      const doc = await SourceDocument.findOne({ _id: req.params.docId, ...req.collegeFilter });
+      if (!doc) {
+        throw Errors.notFound('Uploaded placement report not found in your college.');
+      }
+
+      const canVerifyDirectly = Boolean(req.body.markAsVerified);
+      const recordStatus = canVerifyDirectly ? 'VERIFIED' : 'PENDING';
+      const classification = canVerifyDirectly ? 'officially_verified' : 'source_imported';
+      let createdOrUpdatedCount = 0;
+
+      for (const row of req.body.companyRows) {
+        const company = await Company.findOne({
+          _id: row.matchedCompanyId,
+          $or: [{ isGlobalCatalog: true }, { ...req.collegeFilter }],
+        });
+        if (!company) continue;
+
+        const pkgSummary = {
+          compensationType: row.compensationType || 'unspecified',
+          packagePeriod:
+            row.compensationType === 'monthly_stipend'
+              ? 'monthly'
+              : row.maxPackageLpa || row.minPackageLpa
+                ? 'annual'
+                : 'unspecified',
+          minCtc: row.minPackageLpa ?? null,
+          maxCtc: row.maxPackageLpa ?? null,
+          internshipStipend: row.internshipStipendMonthly ?? null,
+        };
+
+        const existing = await PlacementRecord.findOne({
+          collegeId: req.collegeId,
+          companyId: company._id,
+          recruitmentYear: req.body.recruitmentYear,
+        });
+
+        if (existing) {
+          const snapshot = buildRevisionSnapshot(existing);
+          existing.revisionHistory.push({
+            updatedAt: new Date(),
+            updatedBy: req.user._id,
+            actorRole: req.user.role,
+            summary: `Updated from confirmed report: ${doc.title}`,
+            previousSnapshot: snapshot,
+          });
+          existing.academicYear = req.body.academicYear;
+          existing.recruitmentType = row.recruitmentType || existing.recruitmentType;
+          if (row.department) existing.department = row.department;
+          if (row.eligibleBranches?.length) {
+            existing.eligibleBranches = row.eligibleBranches;
+            existing.eligibleDepartments = row.eligibleBranches;
+          }
+          if (row.studentsEligible != null) existing.studentsEligible = row.studentsEligible;
+          if (row.studentsAppeared != null) existing.studentsAppeared = row.studentsAppeared;
+          if (row.studentsSelected != null) existing.studentsSelected = row.studentsSelected;
+          if (row.offersIssued != null) existing.offersIssued = row.offersIssued;
+          if (row.studentsPlaced != null) existing.studentsPlaced = row.studentsPlaced;
+          if (row.minCgpa != null) existing.eligibility.minCgpa = row.minCgpa;
+          if (row.roleTitle) {
+            existing.roles = [{ title: row.roleTitle, packageDetails: pkgSummary }];
+          }
+          existing.packageSummary = pkgSummary;
+          existing.sourceDocumentId = doc._id;
+          existing.sourceName = doc.title;
+          if (doc.sourceUrl) existing.sourceUrl = doc.sourceUrl;
+          existing.verificationStatus = recordStatus;
+          existing.dataClassification = classification;
+          if (canVerifyDirectly) {
+            existing.lastVerifiedAt = new Date();
+            existing.verifiedBy = req.user._id;
+          }
+          await existing.save();
+        } else {
+          await PlacementRecord.create({
+            collegeId: req.collegeId,
+            companyId: company._id,
+            recruitmentYear: req.body.recruitmentYear,
+            academicYear: req.body.academicYear,
+            recruitmentType: row.recruitmentType || 'on_campus',
+            department: row.department || '',
+            eligibleBranches: row.eligibleBranches || [],
+            eligibleDepartments: row.eligibleBranches || [],
+            recruiterListed: true,
+            campusDriveConfirmed: true,
+            studentsEligible: row.studentsEligible ?? null,
+            studentsAppeared: row.studentsAppeared ?? null,
+            studentsSelected: row.studentsSelected ?? null,
+            offersIssued: row.offersIssued ?? null,
+            studentsPlaced: row.studentsPlaced ?? null,
+            eligibility: { minCgpa: row.minCgpa ?? null },
+            roles: row.roleTitle ? [{ title: row.roleTitle, packageDetails: pkgSummary }] : [],
+            packageSummary: pkgSummary,
+            sourceDocumentId: doc._id,
+            sourceName: doc.title,
+            sourceUrl: doc.sourceUrl || '',
+            dataClassification: classification,
+            verificationStatus: recordStatus,
+            lastVerifiedAt: canVerifyDirectly ? new Date() : null,
+            submittedBy: req.user._id,
+            verifiedBy: canVerifyDirectly ? req.user._id : null,
+            isSample: false,
+          });
+        }
+        createdOrUpdatedCount += 1;
+      }
+
+      if (req.body.departmentRows.length > 0) {
+        const college = await College.findById(req.collegeId);
+        if (college) {
+          const stats = [...(college.placementStatsByYear || [])];
+          const existingIdx = stats.findIndex((s) => s.year === req.body.recruitmentYear);
+          const deptMapped = req.body.departmentRows.map((d) => ({
+            ...d,
+            sourceUrl: doc.sourceUrl || '',
+          }));
+          if (existingIdx >= 0) {
+            stats[existingIdx].departmentStats = deptMapped;
+            stats[existingIdx].sourceName = doc.title;
+            if (doc.sourceUrl) stats[existingIdx].sourceUrl = doc.sourceUrl;
+          } else {
+            stats.push({
+              academicYear: req.body.academicYear,
+              year: req.body.recruitmentYear,
+              sourceName: doc.title,
+              sourceUrl: doc.sourceUrl || '',
+              verificationStatus: recordStatus,
+              departmentStats: deptMapped,
+            });
+          }
+          college.placementStatsByYear = stats;
+          await college.save();
+        }
+      }
+
+      doc.extractionStatus = 'published';
+      doc.reviewedBy = req.user._id;
+      doc.reviewedAt = new Date();
+      doc.publishedRecordsCount = createdOrUpdatedCount;
+      if (canVerifyDirectly) {
+        doc.verificationStatus = 'VERIFIED';
+        doc.lastVerifiedAt = new Date();
+        doc.verifiedBy = req.user._id;
+      }
+      await doc.save();
+
+      await recordAudit({
+        collegeId: req.collegeId,
+        actorId: req.user._id,
+        actorRole: req.user.role,
+        action: 'PLACEMENT_REPORT_PUBLISHED',
+        resourceType: 'SourceDocument',
+        resourceId: doc._id,
+        metadata: {
+          recordsCount: createdOrUpdatedCount,
+          departmentRowsCount: req.body.departmentRows.length,
+          verificationStatus: recordStatus,
+        },
+        req,
+      });
+
+      res.json({
+        success: true,
+        data: {
+          documentId: doc._id.toString(),
+          publishedRecordsCount: createdOrUpdatedCount,
+          departmentRowsSaved: req.body.departmentRows.length,
+          verificationStatus: recordStatus,
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
 // Audit Logs
 router.get('/audit-logs', async (req, res, next) => {

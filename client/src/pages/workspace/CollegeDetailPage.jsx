@@ -15,6 +15,7 @@ import {
 import { api, getApiErrorMessage } from '@/api/client';
 import { useAuth } from '@/context/AuthContext';
 import { CompanyLogo } from '@/components/brand/CompanyLogo';
+import { CollegePlacementIntelligence } from '@/components/placements/CollegePlacementIntelligence';
 import {
   Badge,
   Button,
@@ -76,7 +77,6 @@ export function CollegeDetailPage() {
   }
 
   const { college, departments = [], recruitingCompanies = [], placementRecords = [], alumniExperiences = [] } = data;
-  const stats = college.placementStatsByYear || [];
 
   return (
     <div className="space-y-6">
@@ -263,104 +263,7 @@ export function CollegeDetailPage() {
         </div>
       )}
 
-      {activeTab === 'placements' && (
-        <div className="space-y-6">
-          <Card>
-            <CardHeader>
-              <CardTitle>Historical Placement Statistics by Year</CardTitle>
-            </CardHeader>
-            <CardContent>
-              {stats.length === 0 ? (
-                <p className="text-sm text-[#82715D]">
-                  Not Available — Yearly campus statistics have not been published yet.
-                </p>
-              ) : (
-                <div className="grid sm:grid-cols-3 gap-4">
-                  {stats.map((s) => (
-                    <div
-                      key={s.academicYear || s.year}
-                      className="rounded-2xl border border-[#82715D]/20 dark:border-[#D5C4A1]/15 p-4 bg-[#FFFDF8] dark:bg-[#171613]/60 space-y-2"
-                    >
-                      <Badge variant="amber">{s.academicYear || s.year}</Badge>
-                      <div className="grid grid-cols-2 gap-2 text-xs pt-1">
-                        <div>
-                          <p className="text-[#82715D]">Highest CTC</p>
-                          <p className="font-bold">
-                            {s.highestPackageLpa != null ? `${s.highestPackageLpa} LPA` : 'Not Available'}
-                          </p>
-                        </div>
-                        <div>
-                          <p className="text-[#82715D]">Average CTC</p>
-                          <p className="font-bold text-[#D5C4A1]">
-                            {s.averagePackageLpa != null ? `${s.averagePackageLpa} LPA` : 'Not Available'}
-                          </p>
-                        </div>
-                        <div>
-                          <p className="text-[#82715D]">Median CTC</p>
-                          <p className="font-bold">
-                            {s.medianPackageLpa != null ? `${s.medianPackageLpa} LPA` : 'Not Available'}
-                          </p>
-                        </div>
-                        <div>
-                          <p className="text-[#82715D]">Offers / Placed</p>
-                          <p className="font-bold">
-                            {s.totalOffers ?? s.studentsPlaced ?? 'Not Available'}
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader>
-              <CardTitle>Company-Wise Verified Selection Records</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              {placementRecords.length === 0 ? (
-                <p className="text-sm text-[#82715D]">No verified company-wise selection records published yet.</p>
-              ) : (
-                placementRecords.map((r) => (
-                  <div
-                    key={r.id}
-                    className="rounded-2xl border border-[#82715D]/20 dark:border-[#D5C4A1]/15 p-4 space-y-3"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex items-center gap-3">
-                        {r.company && (
-                          <div className="h-10 w-10 rounded-xl bg-white p-1 flex items-center justify-center">
-                            <CompanyLogo company={r.company} size={30} />
-                          </div>
-                        )}
-                        <div>
-                          <p className="font-bold">{r.company?.name || 'Company'}</p>
-                          <p className="text-xs text-[#82715D]">
-                            {r.academicYear || r.recruitmentYear} • Selected:{' '}
-                            {r.studentsSelected ?? 'Not Available'}
-                          </p>
-                        </div>
-                      </div>
-                      <Badge variant="success">Verified Record</Badge>
-                    </div>
-                    {r.recruitmentRounds?.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5 text-xs">
-                        {r.recruitmentRounds.map((rd, i) => (
-                          <Badge key={`${rd.roundName}-${i}`} variant="neutral">
-                            {i + 1}. {rd.roundName}
-                          </Badge>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                ))
-              )}
-            </CardContent>
-          </Card>
-        </div>
-      )}
+      {activeTab === 'placements' && <CollegePlacementIntelligence collegeId={id} />}
 
       {activeTab === 'recruiters' && (
         <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -368,20 +271,26 @@ export function CollegeDetailPage() {
             <EmptyState title="No verified recruiters yet" description="Recruiting employers will appear once placement records are verified." />
           ) : (
             recruitingCompanies.map((rc) => (
-              <Card key={rc.companyId}>
-                <CardContent className="p-4 flex items-center gap-3">
-                  <div className="h-11 w-11 rounded-xl bg-white p-1 flex items-center justify-center shrink-0">
-                    <CompanyLogo company={rc} size={32} />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="font-bold text-sm truncate">{rc.name}</p>
-                    <p className="text-xs text-[#82715D] truncate">{rc.category}</p>
-                    <p className="text-[11px] text-[#D5C4A1] mt-0.5">
-                      Latest year: {rc.latestYear} • Selected: {rc.totalSelected || 'Not Available'}
-                    </p>
-                  </div>
-                </CardContent>
-              </Card>
+              <Link
+                key={rc.companyId}
+                to={`/companies/${rc.slug || rc.companyId}`}
+                className="block group"
+              >
+                <Card className="h-full transition-colors group-hover:border-indigo-400">
+                  <CardContent className="p-4 flex items-center gap-3">
+                    <CompanyLogo company={rc} size="md" />
+                    <div className="min-w-0 flex-1">
+                      <p className="font-bold text-sm truncate group-hover:text-indigo-600 dark:group-hover:text-indigo-400">
+                        {rc.name}
+                      </p>
+                      <p className="text-xs text-[#82715D] truncate">{rc.category}</p>
+                      <p className="text-[11px] text-[#D5C4A1] mt-0.5">
+                        Latest year: {rc.latestYear} • Selected: {rc.totalSelected || 'Not Available'}
+                      </p>
+                    </div>
+                  </CardContent>
+                </Card>
+              </Link>
             ))
           )}
         </div>

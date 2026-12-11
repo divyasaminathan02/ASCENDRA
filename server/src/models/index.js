@@ -7,7 +7,11 @@ export {
   COMPANY_VERIFICATION_STATUSES,
   normalizeCompanyName,
 } from './Company.js';
-export { PlacementRecord } from './PlacementRecord.js';
+export {
+  PlacementRecord,
+  PLACEMENT_DATA_CLASSIFICATIONS,
+  RECRUITMENT_TYPES,
+} from './PlacementRecord.js';
 export { SourceDocument, VERIFICATION_STATUSES } from './SourceDocument.js';
 export { PlacementDrive } from './PlacementDrive.js';
 export { Round } from './Round.js';

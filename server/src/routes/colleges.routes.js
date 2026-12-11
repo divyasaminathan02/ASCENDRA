@@ -340,9 +340,14 @@ router.get('/:id', optionalAuth, async (req, res, next) => {
     const [departments, placementRecords, alumniExperiences, alumniCount, studentCount] =
       await Promise.all([
         Department.find({ collegeId: college._id, isActive: true }).sort({ name: 1 }).lean(),
-        PlacementRecord.find({ collegeId: college._id, verificationStatus: 'VERIFIED' })
-          .populate('companyId', 'name slug primaryCategory industry domain website')
-          .populate('sourceDocumentId', 'title sourceUrl academicYear documentType')
+        PlacementRecord.find({
+          collegeId: college._id,
+          verificationStatus: 'VERIFIED',
+          isSample: { $ne: true },
+          dataClassification: { $nin: ['demo_data', 'rejected'] },
+        })
+          .populate('companyId', 'name slug primaryCategory industry domain website logoUrl')
+          .populate('sourceDocumentId', 'title sourceUrl academicYear documentType originalFileName fileStoragePath')
           .sort({ recruitmentYear: -1, studentsSelected: -1 })
           .lean(),
         InterviewExperience.find({ collegeId: college._id, verificationStatus: 'approved' })
@@ -368,7 +373,7 @@ router.get('/:id', optionalAuth, async (req, res, next) => {
           domain: comp.domain,
           latestYear: r.recruitmentYear,
           totalSelected: r.studentsSelected || 0,
-          roles: (r.jobRoles || []).map((jr) => jr.title),
+          roles: (r.roles || []).map((jr) => jr.title),
         });
       } else {
         const entry = companyMap.get(cid);
@@ -426,11 +431,14 @@ router.get('/:id', optionalAuth, async (req, res, next) => {
           studentsRegistered: r.studentsRegistered,
           studentsAppeared: r.studentsAppeared,
           studentsShortlisted: r.studentsShortlisted,
-          studentsSelected: r.studentsSelected,
-          offersIssued: r.offersIssued,
-          jobRoles: r.jobRoles || [],
-          packageDetails: r.packageDetails || null,
-          recruitmentRounds: r.recruitmentRounds || [],
+          studentsSelected: r.studentsSelected ?? null,
+          offersIssued: r.offersIssued ?? null,
+          studentsPlaced: r.studentsPlaced ?? null,
+          recruitmentType: r.recruitmentType || 'on_campus',
+          roles: r.roles || [],
+          packageSummary: r.packageSummary || null,
+          rounds: r.rounds || [],
+          dataClassification: r.dataClassification || 'officially_verified',
           verificationStatus: r.verificationStatus,
           sourceDocument: r.sourceDocumentId || null,
         })),

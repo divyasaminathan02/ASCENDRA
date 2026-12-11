@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 import {
+  AuditLog,
   College,
   COLLEGE_DATA_ORIGINS,
   CollegeAssessment,
@@ -13,9 +14,16 @@ import {
   InterviewExperience,
   normalizeCompanyName,
   PlacementRecord,
+  PLACEMENT_DATA_CLASSIFICATIONS,
   Post,
+  RECRUITMENT_TYPES,
   User,
+  VERIFICATION_STATUSES,
 } from '../models/index.js';
+import {
+  buildRevisionSnapshot,
+  serializePlacementRecord,
+} from '../services/placementIntelligence.service.js';
 import {
   findDuplicateCollegeGroups,
   mergeDuplicateCollege,
@@ -667,5 +675,167 @@ router.patch('/moderation/posts/:id', async (req, res, next) => {
     next(err);
   }
 });
+
+// Phase 3 Cross-College Placement Verification & Audit Oversight
+const superadminVerifyPlacementSchema = z.object({
+  verificationStatus: z.enum(VERIFICATION_STATUSES),
+  dataClassification: z.enum(PLACEMENT_DATA_CLASSIFICATIONS).optional(),
+  verificationNotes: z.string().trim().max(1000).optional().default(''),
+  studentsSelected: z.coerce.number().int().min(0).nullable().optional(),
+  offersIssued: z.coerce.number().int().min(0).nullable().optional(),
+  studentsPlaced: z.coerce.number().int().min(0).nullable().optional(),
+  recruitmentType: z.enum(RECRUITMENT_TYPES).optional(),
+  sourceName: z.string().trim().max(240).optional(),
+  sourceUrl: z.string().trim().max(600).optional(),
+});
+
+router.get('/placements', async (req, res, next) => {
+  try {
+    const { page, limit, skip } = parsePagination(req.query, 20, 60);
+    const filter = {};
+    if (req.query.collegeId && req.query.collegeId !== 'all') {
+      filter.collegeId = req.query.collegeId;
+    }
+    if (req.query.companyId && req.query.companyId !== 'all') {
+      filter.companyId = req.query.companyId;
+    }
+    if (req.query.year && req.query.year !== 'all') {
+      filter.recruitmentYear = Number(req.query.year);
+    }
+    if (req.query.verificationStatus && req.query.verificationStatus !== 'all') {
+      filter.verificationStatus = req.query.verificationStatus;
+    }
+    if (req.query.classification && req.query.classification !== 'all') {
+      filter.dataClassification = req.query.classification;
+    } else if (req.query.includeDemo !== 'true') {
+      filter.isSample = { $ne: true };
+    }
+
+    const [items, total, pendingCount, verifiedCount, rejectedCount] = await Promise.all([
+      PlacementRecord.find(filter)
+        .populate('collegeId', 'name code city state universityAffiliation website placementPortalUrl')
+        .populate('companyId', 'name slug domain website logoUrl industry primaryCategory')
+        .populate('sourceDocumentId', 'title documentType sourceUrl academicYear originalFileName fileStoragePath verificationStatus')
+        .populate('submittedBy', 'name role')
+        .populate('verifiedBy', 'name role')
+        .sort({ verificationStatus: 1, updatedAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+      PlacementRecord.countDocuments(filter),
+      PlacementRecord.countDocuments({ isSample: { $ne: true }, verificationStatus: 'PENDING' }),
+      PlacementRecord.countDocuments({ isSample: { $ne: true }, verificationStatus: 'VERIFIED' }),
+      PlacementRecord.countDocuments({ isSample: { $ne: true }, verificationStatus: 'REJECTED' }),
+    ]);
+
+    res.json({
+      success: true,
+      data: {
+        items: items.map(serializePlacementRecord),
+        summary: { pendingCount, verifiedCount, rejectedCount },
+        pagination: buildPaginationMeta({ page, limit, total }),
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/placements/audit-logs', async (req, res, next) => {
+  try {
+    const logs = await AuditLog.find({
+      resourceType: { $in: ['PlacementRecord', 'SourceDocument'] },
+    })
+      .populate('actorId', 'name email role')
+      .populate('collegeId', 'name code')
+      .sort({ createdAt: -1 })
+      .limit(40)
+      .lean();
+
+    res.json({
+      success: true,
+      data: logs.map((l) => ({
+        id: l._id.toString(),
+        action: l.action,
+        resourceType: l.resourceType,
+        resourceId: l.resourceId,
+        actor: l.actorId ? { name: l.actorId.name, role: l.actorId.role } : null,
+        college: l.collegeId ? { name: l.collegeId.name, code: l.collegeId.code } : null,
+        metadata: l.metadata || {},
+        createdAt: l.createdAt,
+      })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch(
+  '/placements/:id/verify',
+  validate({ body: superadminVerifyPlacementSchema }),
+  async (req, res, next) => {
+    try {
+      const existing = await PlacementRecord.findById(req.params.id);
+      if (!existing) throw Errors.notFound('Placement record not found.');
+
+      const previousSnapshot = buildRevisionSnapshot(existing);
+      existing.verificationStatus = req.body.verificationStatus;
+      existing.verificationNotes = req.body.verificationNotes || '';
+
+      if (req.body.studentsSelected !== undefined) existing.studentsSelected = req.body.studentsSelected;
+      if (req.body.offersIssued !== undefined) existing.offersIssued = req.body.offersIssued;
+      if (req.body.studentsPlaced !== undefined) existing.studentsPlaced = req.body.studentsPlaced;
+      if (req.body.recruitmentType !== undefined) existing.recruitmentType = req.body.recruitmentType;
+      if (req.body.sourceName !== undefined) existing.sourceName = req.body.sourceName;
+      if (req.body.sourceUrl !== undefined) existing.sourceUrl = req.body.sourceUrl;
+
+      if (req.body.verificationStatus === 'VERIFIED') {
+        existing.lastVerifiedAt = new Date();
+        existing.verifiedBy = req.user._id;
+        existing.dataClassification = req.body.dataClassification || 'officially_verified';
+      } else if (req.body.verificationStatus === 'REJECTED') {
+        existing.dataClassification = 'rejected';
+      } else if (req.body.dataClassification) {
+        existing.dataClassification = req.body.dataClassification;
+      }
+
+      existing.revisionHistory.push({
+        updatedAt: new Date(),
+        updatedBy: req.user._id,
+        actorRole: req.user.role,
+        summary:
+          req.body.verificationNotes || `Superadmin review: ${req.body.verificationStatus}`,
+        previousSnapshot,
+      });
+
+      await existing.save();
+
+      await recordAudit({
+        collegeId: existing.collegeId,
+        actorId: req.user._id,
+        actorRole: req.user.role,
+        action: `SUPERADMIN_PLACEMENT_${req.body.verificationStatus}`,
+        resourceType: 'PlacementRecord',
+        resourceId: existing._id,
+        metadata: {
+          verificationStatus: existing.verificationStatus,
+          dataClassification: existing.dataClassification,
+          notes: existing.verificationNotes,
+        },
+        req,
+      });
+
+      const populated = await PlacementRecord.findById(existing._id)
+        .populate('collegeId', 'name code city state universityAffiliation website placementPortalUrl')
+        .populate('companyId', 'name slug domain website logoUrl industry primaryCategory')
+        .populate('sourceDocumentId', 'title documentType sourceUrl academicYear originalFileName fileStoragePath verificationStatus')
+        .lean();
+
+      res.json({ success: true, data: serializePlacementRecord(populated) });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
 export default router;

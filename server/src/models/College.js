@@ -44,17 +44,43 @@ const programmeSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const departmentPlacementStatSchema = new mongoose.Schema(
+  {
+    department: { type: String, required: true, trim: true, maxlength: 120 },
+    degree: { type: String, trim: true, maxlength: 60, default: '' },
+    eligibleStudents: { type: Number, min: 0, default: null },
+    studentsPlaced: { type: Number, min: 0, default: null },
+    totalOffers: { type: Number, min: 0, default: null },
+    placementPercentage: { type: Number, min: 0, max: 100, default: null },
+    highestPackageLpa: { type: Number, min: 0, default: null },
+    averagePackageLpa: { type: Number, min: 0, default: null },
+    medianPackageLpa: { type: Number, min: 0, default: null },
+    recruitingCompaniesCount: { type: Number, min: 0, default: null },
+    sourceUrl: { type: String, trim: true, default: '' },
+  },
+  { _id: false }
+);
+
 const yearlyPlacementStatSchema = new mongoose.Schema(
   {
     academicYear: { type: String, required: true, trim: true, maxlength: 24 },
     year: { type: Number, required: true, min: 2000, max: 2035 },
+    eligibleStudents: { type: Number, min: 0, default: null },
     studentsPlaced: { type: Number, min: 0, default: null },
     totalOffers: { type: Number, min: 0, default: null },
+    placementPercentage: { type: Number, min: 0, max: 100, default: null },
     highestPackageLpa: { type: Number, min: 0, default: null },
     averagePackageLpa: { type: Number, min: 0, default: null },
     medianPackageLpa: { type: Number, min: 0, default: null },
     participatingCompanies: { type: Number, min: 0, default: null },
+    sourceName: { type: String, trim: true, default: '' },
     sourceUrl: { type: String, trim: true, default: '' },
+    verificationStatus: {
+      type: String,
+      enum: ['VERIFIED', 'PENDING', 'UNAVAILABLE', 'OUTDATED', 'REJECTED'],
+      default: 'VERIFIED',
+    },
+    departmentStats: { type: [departmentPlacementStatSchema], default: [] },
   },
   { _id: false }
 );
