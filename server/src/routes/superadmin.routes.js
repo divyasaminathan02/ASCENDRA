@@ -5,6 +5,7 @@ import { requireAuth, requireRole } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 import {
   College,
+  COLLEGE_DATA_ORIGINS,
   CollegeAssessment,
   Company,
   InterviewExperience,
@@ -12,6 +13,12 @@ import {
   Post,
   User,
 } from '../models/index.js';
+import {
+  findDuplicateCollegeGroups,
+  mergeDuplicateCollege,
+  normalizeCollegeName,
+  syncRealIndianColleges,
+} from '../services/collegeSync.service.js';
 import { Errors } from '../utils/AppError.js';
 import { serializeUser } from '../utils/serializeUser.js';
 import { recordAudit } from '../utils/audit.js';
@@ -22,14 +29,27 @@ const router = express.Router();
 router.use(requireAuth, requireRole('superadmin'));
 
 const createCollegeSchema = z.object({
-  name: z.string().trim().min(3).max(160),
-  code: z.string().trim().min(2).max(24).toUpperCase(),
+  name: z.string().trim().min(3).max(220),
+  code: z.string().trim().min(2).max(32).toUpperCase(),
   collegeType: z
-    .enum(['IIT', 'NIT', 'IIIT', 'Public University', 'Private University', 'Engineering College', 'Demo'])
+    .enum([
+      'IIT',
+      'NIT',
+      'IIIT',
+      'Institute of National Importance',
+      'Public University',
+      'Private University',
+      'Autonomous College',
+      'Engineering College',
+      'University',
+      'Research Institute',
+      'Demo',
+    ])
     .optional()
     .default('Engineering College'),
   city: z.string().trim().max(80).optional().default(''),
   state: z.string().trim().max(80).optional().default(''),
+  country: z.string().trim().max(80).optional().default('India'),
   location: z.string().trim().max(160).optional().default(''),
   website: z.string().trim().max(250).optional().default(''),
   domain: z.string().trim().toLowerCase().optional().default(''),
@@ -40,9 +60,11 @@ const createCollegeSchema = z.object({
 const toggleCollegeSchema = z.object({
   isActive: z.boolean().optional(),
   verificationStatus: z.enum(['VERIFIED', 'PENDING', 'UNVERIFIED']).optional(),
-  name: z.string().trim().min(3).max(160).optional(),
+  dataOrigin: z.enum(COLLEGE_DATA_ORIGINS).optional(),
+  name: z.string().trim().min(3).max(220).optional(),
   city: z.string().trim().max(80).optional(),
   state: z.string().trim().max(80).optional(),
+  country: z.string().trim().max(80).optional(),
   website: z.string().trim().max(250).optional(),
   degreesOffered: z.array(z.string().trim()).optional(),
   description: z.string().trim().max(1500).optional(),
@@ -58,9 +80,18 @@ const createAdminSchema = z.object({
 router.get('/colleges', async (req, res, next) => {
   try {
     const { page, limit, skip } = parsePagination(req.query, 15, 50);
+    const { search, origin = 'all', verification = 'all' } = req.query;
+    const filter = {};
+    if (origin && origin !== 'all') filter.dataOrigin = origin;
+    if (verification && verification !== 'all') filter.verificationStatus = verification;
+    if (search) {
+      const rx = { $regex: escapeRegex(search), $options: 'i' };
+      filter.$or = [{ name: rx }, { code: rx }, { city: rx }, { state: rx }, { aliases: rx }];
+    }
+
     const [colleges, total, counts] = await Promise.all([
-      College.find().sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
-      College.countDocuments(),
+      College.find(filter).sort({ isSample: 1, verificationStatus: 1, name: 1 }).skip(skip).limit(limit).lean(),
+      College.countDocuments(filter),
       User.aggregate([{ $group: { _id: '$collegeId', totalUsers: { $sum: 1 } } }]),
     ]);
     const countMap = new Map(counts.map((c) => [c._id?.toString(), c.totalUsers]));
@@ -81,14 +112,76 @@ router.get('/colleges', async (req, res, next) => {
   }
 });
 
+router.post('/colleges/sync', async (req, res, next) => {
+  try {
+    const maxPages = Math.min(6, Math.max(1, Number(req.body?.maxPages) || 4));
+    const includeHipoLabs = req.body?.includeHipoLabs !== false;
+    const summary = await syncRealIndianColleges({ maxPages, includeHipoLabs });
+
+    await recordAudit({
+      collegeId: req.user.collegeId || undefined,
+      actorId: req.user._id,
+      actorRole: req.user.role,
+      action: 'COLLEGES_DIRECTORY_SYNCED',
+      resourceType: 'College',
+      resourceId: 'bulk-sync',
+      metadata: summary,
+      req,
+    });
+
+    res.json({ success: true, data: summary });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/colleges/duplicates', async (_req, res, next) => {
+  try {
+    const duplicates = await findDuplicateCollegeGroups();
+    res.json({ success: true, data: duplicates });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/colleges/merge', async (req, res, next) => {
+  try {
+    const { keepId, mergeId } = req.body || {};
+    const result = await mergeDuplicateCollege({ keepId, mergeId });
+    await recordAudit({
+      collegeId: req.user.collegeId || undefined,
+      actorId: req.user._id,
+      actorRole: req.user.role,
+      action: 'COLLEGE_DUPLICATE_MERGED',
+      resourceType: 'College',
+      resourceId: keepId,
+      metadata: result,
+      req,
+    });
+    res.json({ success: true, data: result });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.post('/colleges', validate({ body: createCollegeSchema }), async (req, res, next) => {
   try {
-    const existing = await College.findOne({ code: req.body.code });
+    const norm = normalizeCollegeName(req.body.name);
+    const existing = await College.findOne({
+      $or: [{ code: req.body.code }, ...(norm ? [{ normalizedName: norm }] : [])],
+    });
     if (existing) {
-      throw Errors.conflict(`College code ${req.body.code} is already in use.`);
+      throw Errors.conflict(`A matching college record (${existing.name} / ${existing.code}) already exists.`);
     }
 
-    const college = await College.create(req.body);
+    const college = await College.create({
+      ...req.body,
+      normalizedName: norm,
+      sourceName: 'ASCENDRA Super Admin',
+      dataOrigin: 'officially_verified',
+      verificationStatus: 'VERIFIED',
+      isSample: false,
+    });
 
     await recordAudit({
       collegeId: college._id,

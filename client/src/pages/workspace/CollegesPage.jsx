@@ -213,9 +213,17 @@ export function CollegesPage() {
                         className="h-full w-full object-cover opacity-80 group-hover:scale-105 transition-transform duration-500"
                       />
                       <div className="absolute inset-0 bg-gradient-to-t from-[#211D19] via-transparent to-transparent" />
-                      <div className="absolute top-3 left-3 flex gap-1.5">
+                      <div className="absolute top-3 left-3 flex gap-1.5 flex-wrap">
                         <Badge variant="amber">{c.collegeType || c.code}</Badge>
-                        {c.isSample && <Badge variant="neutral">SAMPLE</Badge>}
+                        {c.dataOrigin === 'demo_data' || c.isSample ? (
+                          <Badge variant="neutral">Demo Data</Badge>
+                        ) : c.dataOrigin === 'officially_verified' ? (
+                          <Badge variant="success">Officially Verified</Badge>
+                        ) : c.dataOrigin === 'community_contributed' ? (
+                          <Badge variant="warning">Community Contributed</Badge>
+                        ) : (
+                          <Badge variant="primary">Source Imported</Badge>
+                        )}
                       </div>
                       {isAuthenticated && (
                         <button

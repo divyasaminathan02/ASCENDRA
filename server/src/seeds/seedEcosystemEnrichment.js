@@ -179,8 +179,16 @@ export async function enrichEcosystem({ disconnect = true } = {}) {
 
   const colleges = await College.find({ isActive: true });
   for (const col of colleges) {
+    col.dataOrigin = col.isSample ? 'demo_data' : col.dataOrigin || 'officially_verified';
+    col.country = col.country || 'India';
+    if (!col.sourceName) {
+      col.sourceName = col.isSample ? 'ASCENDRA Demo Seed' : 'Official College Placement Portal';
+    }
     const enrich = COLLEGE_ENRICHMENTS[col.code];
-    if (!enrich) continue;
+    if (!enrich) {
+      await col.save();
+      continue;
+    }
     col.establishedYear = col.establishedYear || enrich.establishedYear;
     col.accreditation = col.accreditation || enrich.accreditation;
     col.description = col.description || enrich.description;

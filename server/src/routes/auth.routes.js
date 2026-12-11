@@ -129,35 +129,63 @@ router.get('/colleges', async (req, res, next) => {
   try {
     const search = String(req.query.search || '').trim();
     const city = String(req.query.city || '').trim();
+    const state = String(req.query.state || '').trim();
+    const limit = Math.min(200, Math.max(10, Number(req.query.limit) || 80));
     const filter = { isActive: true };
 
     if (search) {
       const rx = { $regex: escapeRegex(search), $options: 'i' };
-      filter.$or = [{ name: rx }, { code: rx }, { city: rx }, { state: rx }, { location: rx }];
+      filter.$or = [
+        { name: rx },
+        { normalizedName: rx },
+        { aliases: rx },
+        { code: rx },
+        { city: rx },
+        { state: rx },
+        { location: rx },
+      ];
     }
     if (city && city !== 'all') {
       filter.city = { $regex: escapeRegex(city), $options: 'i' };
     }
+    if (state && state !== 'all') {
+      filter.state = { $regex: escapeRegex(state), $options: 'i' };
+    }
 
     const colleges = await College.find(filter)
-      .select('name code city state location collegeType degreesOffered logoUrl isSample')
-      .sort({ isSample: 1, name: 1 })
+      .select(
+        'name normalizedName aliases code city state country location collegeType degreesOffered logoUrl dataOrigin verificationStatus isSample'
+      )
+      .sort({ isSample: 1, verificationStatus: 1, name: 1 })
+      .limit(limit)
       .lean();
 
-    res.json({
-      success: true,
-      data: colleges.map((c) => ({
+    const seenKeys = new Set();
+    const uniqueItems = [];
+    for (const c of colleges) {
+      const key = (c.normalizedName || c.name.toLowerCase()).trim();
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      uniqueItems.push({
         id: c._id.toString(),
         name: c.name,
         code: c.code,
         city: c.city || '',
         state: c.state || '',
+        country: c.country || 'India',
         location: c.location || [c.city, c.state].filter(Boolean).join(', '),
         collegeType: c.collegeType || 'Engineering College',
         degreesOffered: c.degreesOffered || [],
         logoUrl: c.logoUrl || '',
+        dataOrigin: c.dataOrigin || (c.isSample ? 'demo_data' : 'officially_verified'),
+        verificationStatus: c.verificationStatus || 'VERIFIED',
         isSample: Boolean(c.isSample),
-      })),
+      });
+    }
+
+    res.json({
+      success: true,
+      data: uniqueItems,
     });
   } catch (err) {
     next(err);

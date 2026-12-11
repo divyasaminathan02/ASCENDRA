@@ -107,7 +107,7 @@ describe('ASCENDRA Auth Pages (3-Category Ecosystem)', () => {
         })
       );
     });
-    expect(getSpy).toHaveBeenCalledWith('/auth/colleges');
+    expect(getSpy).toHaveBeenCalledWith('/auth/colleges', expect.any(Object));
   });
 
   it('supports Incoming Student registration without requiring enrolled college', async () => {

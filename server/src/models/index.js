@@ -1,4 +1,4 @@
-export { College } from './College.js';
+export { College, COLLEGE_DATA_ORIGINS, normalizeCollegeName } from './College.js';
 export { Department } from './Department.js';
 export { User, USER_ROLES, USER_CATEGORIES, roleToCategory } from './User.js';
 export { Company } from './Company.js';

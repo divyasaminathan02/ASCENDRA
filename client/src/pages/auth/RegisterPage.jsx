@@ -94,21 +94,26 @@ export function RegisterPage() {
   const navigate = useNavigate();
   const { toast } = useToast();
   const [activeCategory, setActiveCategory] = useState('student');
+  const [collegeSearch, setCollegeSearch] = useState('');
 
   const {
     data: colleges = [],
     isLoading: loadingColleges,
+    isFetching: fetchingColleges,
     isError: collegesError,
     refetch: refetchColleges,
   } = useQuery({
-    queryKey: ['public-colleges'],
+    queryKey: ['public-colleges', collegeSearch],
     queryFn: async () => {
-      const { data } = await api.get('/auth/colleges');
+      const { data } = await api.get('/auth/colleges', {
+        params: collegeSearch ? { search: collegeSearch, limit: 80 } : undefined,
+      });
       return data.data;
     },
     retry: 3,
     retryDelay: 800,
     staleTime: 60_000,
+    placeholderData: (prev) => prev,
   });
 
   const {
@@ -304,8 +309,10 @@ export function RegisterPage() {
                           label="Interested / Shortlisted Colleges (optional)"
                           colleges={colleges}
                           isLoading={loadingColleges}
+                          isFetching={fetchingColleges}
                           isError={collegesError}
                           onRetry={refetchColleges}
+                          onSearchChange={setCollegeSearch}
                           multiple
                           value={field.value}
                           onChange={field.onChange}
@@ -355,8 +362,10 @@ export function RegisterPage() {
                           label="Enrolled College"
                           colleges={colleges}
                           isLoading={loadingColleges}
+                          isFetching={fetchingColleges}
                           isError={collegesError}
                           onRetry={refetchColleges}
+                          onSearchChange={setCollegeSearch}
                           value={field.value}
                           onChange={field.onChange}
                           error={errors.collegeId?.message}
@@ -421,8 +430,10 @@ export function RegisterPage() {
                           label="Graduated College"
                           colleges={colleges}
                           isLoading={loadingColleges}
+                          isFetching={fetchingColleges}
                           isError={collegesError}
                           onRetry={refetchColleges}
+                          onSearchChange={setCollegeSearch}
                           value={field.value}
                           onChange={field.onChange}
                           error={errors.collegeId?.message}

@@ -1,5 +1,28 @@
 import mongoose from 'mongoose';
 
+export const COLLEGE_DATA_ORIGINS = [
+  'officially_verified',
+  'source_imported',
+  'community_contributed',
+  'demo_data',
+];
+
+export function normalizeCollegeName(name = '') {
+  return String(name || '')
+    .toLowerCase()
+    .replace(/\(.*?\)/g, ' ')
+    .replace(/\bindian institute of technology\b/g, 'iit')
+    .replace(/\bnational institute of technology\b/g, 'nit')
+    .replace(/\binternational institute of information technology\b/g, 'iiit')
+    .replace(/\bindian institute of information technology\b/g, 'iiit')
+    .replace(/\bindian institute of science\b/g, 'iisc')
+    .replace(/\bdelhi technological university\b/g, 'dtu')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\b(the|of|for|and|in|at)\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 const departmentSummarySchema = new mongoose.Schema(
   {
     name: { type: String, required: true, trim: true, maxlength: 120 },
@@ -38,18 +61,35 @@ const yearlyPlacementStatSchema = new mongoose.Schema(
 
 const collegeSchema = new mongoose.Schema(
   {
-    name: { type: String, required: true, trim: true, maxlength: 160 },
-    code: { type: String, required: true, unique: true, uppercase: true, trim: true, maxlength: 24 },
+    name: { type: String, required: true, trim: true, maxlength: 220 },
+    normalizedName: { type: String, trim: true, lowercase: true, index: true },
+    aliases: { type: [String], default: [] },
+    code: { type: String, required: true, unique: true, uppercase: true, trim: true, maxlength: 32 },
     collegeType: {
       type: String,
-      enum: ['IIT', 'NIT', 'IIIT', 'Public University', 'Private University', 'Engineering College', 'Demo'],
+      enum: [
+        'IIT',
+        'NIT',
+        'IIIT',
+        'Institute of National Importance',
+        'Public University',
+        'Private University',
+        'Autonomous College',
+        'Engineering College',
+        'University',
+        'Research Institute',
+        'Demo',
+      ],
       default: 'Engineering College',
     },
-    domain: { type: String, trim: true, lowercase: true },
-    city: { type: String, trim: true },
-    state: { type: String, trim: true },
-    location: { type: String, trim: true },
-    website: { type: String, trim: true },
+    universityAffiliation: { type: String, trim: true, maxlength: 200, default: '' },
+    domain: { type: String, trim: true, lowercase: true, default: '' },
+    city: { type: String, trim: true, default: '' },
+    district: { type: String, trim: true, default: '' },
+    state: { type: String, trim: true, default: '' },
+    country: { type: String, trim: true, default: 'India' },
+    location: { type: String, trim: true, default: '' },
+    website: { type: String, trim: true, default: '' },
     placementPortalUrl: { type: String, trim: true, default: '' },
     officialReportsUrl: { type: String, trim: true, default: '' },
     logoUrl: { type: String, trim: true, default: '' },
@@ -68,6 +108,17 @@ const collegeSchema = new mongoose.Schema(
       eligibilityNotes: { type: String, trim: true, maxlength: 600, default: '' },
     },
     placementStatsByYear: { type: [yearlyPlacementStatSchema], default: [] },
+    sourceName: { type: String, trim: true, default: '' },
+    sourceRecordId: { type: String, trim: true, index: true, sparse: true },
+    rorId: { type: String, trim: true, index: true, sparse: true },
+    sourceUrl: { type: String, trim: true, default: '' },
+    lastSyncedAt: { type: Date, default: null },
+    dataOrigin: {
+      type: String,
+      enum: COLLEGE_DATA_ORIGINS,
+      default: 'officially_verified',
+      index: true,
+    },
     verificationStatus: {
       type: String,
       enum: ['VERIFIED', 'PENDING', 'UNVERIFIED'],
@@ -85,6 +136,14 @@ const collegeSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-collegeSchema.index({ name: 'text', city: 'text', state: 'text', code: 1 });
+collegeSchema.pre('save', function syncNormalizedName(next) {
+  if (this.name) {
+    this.normalizedName = normalizeCollegeName(this.name);
+  }
+  next();
+});
+
+collegeSchema.index({ name: 'text', city: 'text', state: 'text', aliases: 'text', code: 1 });
+collegeSchema.index({ sourceName: 1, sourceRecordId: 1 }, { sparse: true });
 
 export const College = mongoose.model('College', collegeSchema);

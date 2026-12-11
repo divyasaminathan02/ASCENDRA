@@ -110,7 +110,15 @@ export function CollegeDetailPage() {
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant="amber">{college.collegeType}</Badge>
             <Badge variant="neutral">{college.code}</Badge>
-            {college.isSample && <Badge variant="neutral">SAMPLE</Badge>}
+            {college.dataOrigin === 'demo_data' || college.isSample ? (
+              <Badge variant="neutral">Demo Data</Badge>
+            ) : college.dataOrigin === 'officially_verified' ? (
+              <Badge variant="success">Officially Verified</Badge>
+            ) : college.dataOrigin === 'community_contributed' ? (
+              <Badge variant="warning">Community Contributed</Badge>
+            ) : (
+              <Badge variant="primary">Source Imported ({college.sourceName || 'Public Registry'})</Badge>
+            )}
           </div>
           <h1 className="font-editorial text-3xl sm:text-5xl font-semibold text-[#E9E1D3]">
             {college.name}

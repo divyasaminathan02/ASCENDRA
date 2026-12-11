@@ -10,6 +10,7 @@
     "start": "node src/index.js",
     "seed": "node src/seeds/seed.js",
     "seed:companies": "node src/seeds/seedRealWorldIntelligence.js",
+    "sync:colleges": "node src/seeds/syncRealColleges.js",
     "test": "node --test tests/*.test.js",
     "lint": "eslint src"
   },

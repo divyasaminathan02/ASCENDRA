@@ -35,6 +35,9 @@ export function SuperadminCollegesPage() {
 
   const [tab, setTab] = useState('colleges');
   const [page, setPage] = useState(1);
+  const [collegeSearch, setCollegeSearch] = useState('');
+  const [originFilter, setOriginFilter] = useState('all');
+  const [dupModalOpen, setDupModalOpen] = useState(false);
   const [collegeModalOpen, setCollegeModalOpen] = useState(false);
   const [adminModalOpen, setAdminModalOpen] = useState(false);
   const [companyModalOpen, setCompanyModalOpen] = useState(false);
@@ -66,11 +69,27 @@ export function SuperadminCollegesPage() {
   });
 
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ['superadmin-colleges', page],
+    queryKey: ['superadmin-colleges', page, collegeSearch, originFilter],
     queryFn: async () => {
-      const { data: res } = await api.get('/superadmin/colleges', { params: { page, limit: 12 } });
+      const { data: res } = await api.get('/superadmin/colleges', {
+        params: {
+          page,
+          limit: 12,
+          search: collegeSearch || undefined,
+          origin: originFilter,
+        },
+      });
       return res.data;
     },
+  });
+
+  const { data: duplicateGroups = [], refetch: refetchDuplicates } = useQuery({
+    queryKey: ['superadmin-college-duplicates'],
+    queryFn: async () => {
+      const { data: res } = await api.get('/superadmin/colleges/duplicates');
+      return res.data;
+    },
+    enabled: dupModalOpen,
   });
 
   const { data: adminsData } = useQuery({
@@ -140,12 +159,37 @@ export function SuperadminCollegesPage() {
   });
 
   const toggleCollegeMutation = useMutation({
-    mutationFn: ({ id, isActive }) => api.patch(`/superadmin/colleges/${id}`, { isActive }),
+    mutationFn: ({ id, ...patch }) => api.patch(`/superadmin/colleges/${id}`, patch),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['superadmin-colleges'] });
-      toast({ title: 'College status updated', type: 'success' });
+      queryClient.invalidateQueries({ queryKey: ['public-colleges'] });
+      toast({ title: 'College record updated', type: 'success' });
     },
     onError: (err) => toast({ title: 'Error', description: getApiErrorMessage(err), type: 'error' }),
+  });
+
+  const syncCollegesMutation = useMutation({
+    mutationFn: () => api.post('/superadmin/colleges/sync', { maxPages: 4, includeHipoLabs: true }),
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: ['superadmin-colleges'] });
+      queryClient.invalidateQueries({ queryKey: ['public-colleges'] });
+      const d = res.data.data;
+      toast({
+        title: `Synced ${d.insertedCount} new colleges (${d.duplicatesSkippedCount} duplicates skipped)`,
+        type: 'success',
+      });
+    },
+    onError: (err) => toast({ title: 'Sync failed', description: getApiErrorMessage(err), type: 'error' }),
+  });
+
+  const mergeDuplicateMutation = useMutation({
+    mutationFn: (payload) => api.post('/superadmin/colleges/merge', payload),
+    onSuccess: () => {
+      refetchDuplicates();
+      queryClient.invalidateQueries({ queryKey: ['superadmin-colleges'] });
+      toast({ title: 'Merged duplicate college safely', type: 'success' });
+    },
+    onError: (err) => toast({ title: 'Merge failed', description: getApiErrorMessage(err), type: 'error' }),
   });
 
   const createAdminMutation = useMutation({
@@ -218,6 +262,16 @@ export function SuperadminCollegesPage() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Button
+            variant="outline"
+            loading={syncCollegesMutation.isPending}
+            onClick={() => syncCollegesMutation.mutate()}
+          >
+            Sync Real Colleges (OpenAlex/HipoLabs)
+          </Button>
+          <Button variant="outline" onClick={() => setDupModalOpen(true)}>
+            Review Duplicates
+          </Button>
           <Button variant="outline" onClick={() => setAdminModalOpen(true)}>
             <UserPlus className="h-4 w-4" aria-hidden="true" />
             Add College Admin
@@ -243,6 +297,32 @@ export function SuperadminCollegesPage() {
 
       {tab === 'colleges' && (
         <div className="space-y-6">
+          <div className="flex flex-wrap gap-3">
+            <Input
+              placeholder="Search colleges by name, city, or code..."
+              value={collegeSearch}
+              onChange={(e) => {
+                setCollegeSearch(e.target.value);
+                setPage(1);
+              }}
+              className="sm:max-w-xs"
+            />
+            <Select
+              value={originFilter}
+              onChange={(e) => {
+                setOriginFilter(e.target.value);
+                setPage(1);
+              }}
+              className="sm:w-56"
+              options={[
+                { value: 'all', label: 'All origins' },
+                { value: 'officially_verified', label: 'Officially Verified' },
+                { value: 'source_imported', label: 'Source Imported' },
+                { value: 'community_contributed', label: 'Community Contributed' },
+                { value: 'demo_data', label: 'Demo Data' },
+              ]}
+            />
+          </div>
           {isLoading ? (
             <SkeletonCard />
           ) : isError ? (
@@ -256,13 +336,35 @@ export function SuperadminCollegesPage() {
                     key: 'name',
                     header: 'College',
                     render: (row) => (
-                      <div className="flex items-center gap-2 font-semibold">
-                        <span>{row.name}</span>
-                        {row.isSample && <Badge variant="amber">SAMPLE</Badge>}
+                      <div className="space-y-0.5">
+                        <div className="flex items-center gap-2 font-semibold">
+                          <span>{row.name}</span>
+                          {row.isSample && <Badge variant="amber">SAMPLE</Badge>}
+                        </div>
+                        {row.sourceName && (
+                          <p className="text-[11px] text-[#82715D]">{row.sourceName}</p>
+                        )}
                       </div>
                     ),
                   },
                   { key: 'code', header: 'Code', render: (row) => <Badge variant="primary">{row.code}</Badge> },
+                  {
+                    key: 'origin',
+                    header: 'Verification',
+                    render: (row) => (
+                      <Badge
+                        variant={
+                          row.dataOrigin === 'officially_verified'
+                            ? 'success'
+                            : row.dataOrigin === 'demo_data'
+                              ? 'neutral'
+                              : 'amber'
+                        }
+                      >
+                        {row.dataOrigin || 'verified'}
+                      </Badge>
+                    ),
+                  },
                   {
                     key: 'city',
                     header: 'Location',
@@ -271,17 +373,34 @@ export function SuperadminCollegesPage() {
                   { key: 'usersCount', header: 'Members' },
                   {
                     key: 'status',
-                    header: 'Status',
+                    header: 'Actions',
                     render: (row) => (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() =>
-                          toggleCollegeMutation.mutate({ id: row.id, isActive: !row.isActive })
-                        }
-                      >
-                        {row.isActive ? 'Approved' : 'Inactive'}
-                      </Button>
+                      <div className="flex flex-wrap gap-1.5">
+                        {row.dataOrigin !== 'officially_verified' && !row.isSample && (
+                          <Button
+                            size="sm"
+                            variant="amber"
+                            onClick={() =>
+                              toggleCollegeMutation.mutate({
+                                id: row.id,
+                                dataOrigin: 'officially_verified',
+                                verificationStatus: 'VERIFIED',
+                              })
+                            }
+                          >
+                            Verify
+                          </Button>
+                        )}
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() =>
+                            toggleCollegeMutation.mutate({ id: row.id, isActive: !row.isActive })
+                          }
+                        >
+                          {row.isActive ? 'Approved' : 'Inactive'}
+                        </Button>
+                      </div>
                     ),
                   },
                 ]}
@@ -579,6 +698,46 @@ export function SuperadminCollegesPage() {
             Save Employer
           </Button>
         </form>
+      </Modal>
+
+      <Modal open={dupModalOpen} onClose={() => setDupModalOpen(false)} title="Duplicate College Review" size="lg">
+        <div className="space-y-4">
+          {duplicateGroups.length === 0 ? (
+            <p className="text-sm text-[#82715D]">
+              No duplicate college records detected across normalized institutional names.
+            </p>
+          ) : (
+            duplicateGroups.map((group) => (
+              <div
+                key={group.normalizedKey}
+                className="rounded-xl border border-[#D5C4A1]/20 p-4 space-y-2 text-xs"
+              >
+                <p className="font-bold text-[#D5C4A1]">Key: {group.normalizedKey}</p>
+                {group.records.map((rec, idx) => (
+                  <div key={rec.id} className="flex items-center justify-between gap-2">
+                    <span>
+                      {rec.name} ({rec.code}) — {rec.dataOrigin}
+                    </span>
+                    {idx > 0 && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          mergeDuplicateMutation.mutate({
+                            keepId: group.records[0].id,
+                            mergeId: rec.id,
+                          })
+                        }
+                      >
+                        Merge into First
+                      </Button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            ))
+          )}
+        </div>
       </Modal>
 
       <Modal open={assessModalOpen} onClose={() => setAssessModalOpen(false)} title="Publish Global Practice Assessment">
