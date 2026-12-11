@@ -40,6 +40,11 @@ import {
   Tabs,
   useToast,
 } from '@/components/ui';
+import {
+  AdminAssessmentsTab,
+  AdminCollegeProfileTab,
+  AdminDepartmentsTab,
+} from './AdminCollegeTabs';
 
 export function AdminCollegePage() {
   const { user } = useAuth();
@@ -339,6 +344,9 @@ export function AdminCollegePage() {
         onChange={setTab}
         tabs={[
           { id: 'overview', label: 'Analytics' },
+          { id: 'college-profile', label: 'College Profile & Stats' },
+          { id: 'departments', label: 'Departments' },
+          { id: 'assessments', label: 'Assessments' },
           { id: 'moderation', label: `Moderation (${overview?.pendingExperiencesCount ?? 0})` },
           { id: 'placement-records', label: 'Verified Records' },
           { id: 'catalog', label: 'Companies & Questions' },
@@ -347,6 +355,10 @@ export function AdminCollegePage() {
           { id: 'audit', label: 'Audit Logs' },
         ]}
       />
+
+      {tab === 'college-profile' && <AdminCollegeProfileTab />}
+      {tab === 'departments' && <AdminDepartmentsTab />}
+      {tab === 'assessments' && <AdminAssessmentsTab />}
 
       {tab === 'overview' && (
         <div className="space-y-6">

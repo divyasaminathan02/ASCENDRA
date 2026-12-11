@@ -9,10 +9,12 @@ import {
   Building2,
   ChevronLeft,
   ChevronRight,
+  ClipboardCheck,
   Compass,
   Database,
   FileText,
   Gauge,
+  GraduationCap,
   Languages,
   LayoutDashboard,
   LineChart,
@@ -25,6 +27,7 @@ import {
   ShieldCheck,
   Sun,
   UserCircle,
+  Users,
   Video,
 } from 'lucide-react';
 import { api } from '@/api/client';
@@ -35,23 +38,34 @@ import { Badge, Drawer } from '@/components/ui';
 import { cn } from '@/utils/cn';
 
 const NAV_ITEMS = [
-  { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, roles: ['student', 'alumni', 'admin', 'superadmin'] },
-  { to: '/companies', label: 'Companies', icon: Building2, roles: ['student', 'alumni', 'admin', 'superadmin'] },
+  { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, roles: ['incoming_student', 'student', 'alumni', 'admin', 'superadmin'] },
+  { to: '/colleges', label: 'Discover Colleges', icon: GraduationCap, roles: ['incoming_student', 'student', 'alumni', 'admin', 'superadmin'] },
+  { to: '/community', label: 'Student Community', icon: Users, roles: ['incoming_student', 'student', 'alumni', 'admin', 'superadmin'] },
+  { to: '/companies', label: 'Company Directory', icon: Building2, roles: ['incoming_student', 'student', 'alumni', 'admin', 'superadmin'] },
+  { to: '/experiences', label: 'Alumni Experiences', icon: MessageSquareText, roles: ['incoming_student', 'student', 'alumni', 'admin', 'superadmin'] },
   { to: '/analytics', label: 'College Analytics', icon: BarChart3, roles: ['student', 'alumni', 'admin', 'superadmin'] },
-  { to: '/drives', label: 'Applications & Drives', icon: Briefcase, roles: ['student', 'alumni', 'admin', 'superadmin'] },
-  { to: '/experiences', label: 'Experiences', icon: MessageSquareText, roles: ['student', 'alumni', 'admin', 'superadmin'] },
-  { to: '/study-plan', label: 'Planner & DSA', icon: BookOpen, roles: ['student', 'alumni', 'admin', 'superadmin'] },
-  { to: '/resume', label: 'AI Resume', icon: FileText, roles: ['student', 'alumni', 'admin', 'superadmin'] },
+  { to: '/assessments', label: 'Assessments & Tests', icon: ClipboardCheck, roles: ['student', 'alumni', 'admin', 'superadmin'] },
+  { to: '/drives', label: 'Drives & Applications', icon: Briefcase, roles: ['student', 'alumni', 'admin', 'superadmin'] },
+  { to: '/study-plan', label: 'Study Planner & DSA', icon: BookOpen, roles: ['student', 'alumni', 'admin', 'superadmin'] },
+  { to: '/resume', label: 'AI Resume Analyzer', icon: FileText, roles: ['student', 'alumni', 'admin', 'superadmin'] },
   { to: '/ai/readiness', label: 'Readiness Engine', icon: Gauge, roles: ['student', 'alumni', 'admin', 'superadmin'] },
-  { to: '/interviews', label: 'Mock Interviews', icon: Mic, roles: ['student', 'alumni', 'admin', 'superadmin'] },
+  { to: '/interviews', label: 'AI Mock Interviews', icon: Mic, roles: ['student', 'alumni', 'admin', 'superadmin'] },
   { to: '/student/live-interview', label: 'Live Interview Room', icon: Video, roles: ['student', 'alumni', 'admin', 'superadmin'] },
   { to: '/ai/english', label: 'English Practice', icon: Languages, roles: ['student', 'alumni', 'admin', 'superadmin'] },
   { to: '/ai/analytics', label: 'AI Analytics & RAG', icon: LineChart, roles: ['student', 'alumni', 'admin', 'superadmin'] },
-  { to: '/notifications', label: 'Notifications', icon: Bell, roles: ['student', 'alumni', 'admin', 'superadmin'] },
-  { to: '/admin/college', label: 'Placement Office', icon: ShieldCheck, roles: ['admin', 'superadmin'] },
+  { to: '/notifications', label: 'Notifications', icon: Bell, roles: ['incoming_student', 'student', 'alumni', 'admin', 'superadmin'] },
+  { to: '/admin/college', label: 'College Admin', icon: ShieldCheck, roles: ['admin', 'superadmin'] },
   { to: '/admin/knowledge-base', label: 'Knowledge Base', icon: Database, roles: ['admin', 'superadmin'] },
-  { to: '/superadmin/colleges', label: 'Colleges & Admins', icon: Building2, roles: ['superadmin'] },
+  { to: '/superadmin/colleges', label: 'Super Admin', icon: Building2, roles: ['superadmin'] },
 ];
+
+const ROLE_LABELS = {
+  incoming_student: 'Incoming Student',
+  student: 'Current Student',
+  alumni: 'Alumni',
+  admin: 'College Admin',
+  superadmin: 'Super Admin',
+};
 
 export function AppShell() {
   const { user, logout } = useAuth();
@@ -115,16 +129,16 @@ export function AppShell() {
             onClick={onNavigate}
             className={({ isActive }) =>
               cn(
-                'flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition-colors',
+                'flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition-all',
                 isActive
-                  ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-500/20'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/80',
+                  ? 'bg-[#82715D] text-[#FAF6EE] dark:bg-[#D5C4A1] dark:text-[#171613] shadow-sm'
+                  : 'text-[#3E362C] dark:text-[#C8BCA8] hover:bg-[#EAE1D0]/70 dark:hover:bg-[#302B25]',
                 collapsed && 'justify-center px-2'
               )
             }
             title={collapsed ? item.label : undefined}
           >
-            <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />
+            <Icon className="h-4.5 w-4.5 shrink-0" aria-hidden="true" />
             {!collapsed && <span className="truncate">{item.label}</span>}
           </NavLink>
         );
@@ -133,10 +147,10 @@ export function AppShell() {
   );
 
   return (
-    <div className="min-h-screen flex bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+    <div className="min-h-screen flex bg-[var(--bg-canvas)] text-[var(--text-primary)] editorial-grain">
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] rounded-xl bg-[#D5C4A1] px-4 py-2 text-sm font-semibold text-[#171613]"
       >
         Skip to main content
       </a>
@@ -144,14 +158,14 @@ export function AppShell() {
       {/* Desktop Sidebar */}
       <aside
         className={cn(
-          'hidden lg:flex flex-col border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 transition-all duration-200 shrink-0',
+          'hidden lg:flex flex-col border-r border-[#82715D]/25 dark:border-[#D5C4A1]/15 bg-[#FAF6EE] dark:bg-[#211D19] transition-all duration-200 shrink-0',
           collapsed ? 'w-20' : 'w-64'
         )}
       >
-        <div className="h-16 flex items-center justify-between px-4 border-b border-slate-100 dark:border-slate-800">
-          <Link to="/dashboard" className="focus-visible:outline-none">
+        <div className="h-16 flex items-center justify-between px-4 border-b border-[#82715D]/20 dark:border-[#D5C4A1]/12">
+          <Link to="/" className="focus-visible:outline-none">
             {collapsed ? (
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white font-extrabold">
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#171613] border border-[#D5C4A1]/50 text-[#D5C4A1] font-editorial font-bold">
                 A
               </span>
             ) : (
@@ -162,7 +176,7 @@ export function AppShell() {
             type="button"
             onClick={() => setCollapsed((c) => !c)}
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            className="rounded-xl p-1.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="rounded-xl p-1.5 text-[#82715D] hover:bg-[#EAE1D0] dark:hover:bg-[#302B25]"
           >
             {collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
           </button>
@@ -171,13 +185,17 @@ export function AppShell() {
         <div className="flex-1 overflow-y-auto">{renderNavLinks()}</div>
 
         {!collapsed && (
-          <div className="p-4 m-3 rounded-2xl bg-indigo-50/80 dark:bg-indigo-500/10 border border-indigo-100 dark:border-indigo-500/20">
-            <div className="flex items-center gap-2 text-xs font-bold text-indigo-700 dark:text-indigo-300">
+          <div className="p-4 m-3 rounded-2xl bg-[#D5C4A1]/15 dark:bg-[#302B25]/70 border border-[#82715D]/25 dark:border-[#D5C4A1]/20">
+            <div className="flex items-center gap-2 text-xs font-bold text-[#82715D] dark:text-[#D5C4A1]">
               <Compass className="h-4 w-4" aria-hidden="true" />
-              <span>College Workspace</span>
+              <span>
+                {user?.role === 'incoming_student' ? 'College Explorer' : 'College Workspace'}
+              </span>
             </div>
-            <p className="mt-1 text-xs font-medium text-slate-700 dark:text-slate-300 line-clamp-2">
-              {user?.college?.name || 'Your College'}
+            <p className="mt-1 text-xs font-medium text-[#211D19] dark:text-[#E9E1D3] line-clamp-2">
+              {user?.role === 'incoming_student'
+                ? `${user?.interestedColleges?.length || 0} Shortlisted Colleges`
+                : user?.college?.name || 'ASCENDRA Campus'}
             </p>
             {user?.college?.isSample && (
               <Badge variant="amber" className="mt-2">
@@ -201,13 +219,13 @@ export function AppShell() {
 
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="sticky top-0 z-30 h-16 glass-surface border-b border-slate-200/80 dark:border-slate-800 px-4 sm:px-6 flex items-center justify-between gap-3">
+        <header className="sticky top-0 z-30 h-16 glass-surface border-b border-[#82715D]/20 dark:border-[#D5C4A1]/15 px-4 sm:px-6 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 flex-1 min-w-0">
             <button
               type="button"
               onClick={() => setMobileNavOpen(true)}
               aria-label="Open navigation menu"
-              className="lg:hidden rounded-xl p-2 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="lg:hidden rounded-xl p-2 text-[#5A4D3E] dark:text-[#D5C4A1] hover:bg-[#EAE1D0] dark:hover:bg-[#302B25]"
             >
               <Menu className="h-5 w-5" />
             </button>
@@ -215,21 +233,21 @@ export function AppShell() {
             {/* Search bar */}
             <div className="relative w-full max-w-md">
               <Search
-                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400"
+                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[#82715D]"
                 aria-hidden="true"
               />
               <input
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search campus drives, roles, or alumni stories..."
+                placeholder="Search drives, companies, or alumni stories..."
                 aria-label="Search drives and interview experiences"
-                className="w-full h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900/90 pl-9 pr-3 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none"
+                className="w-full h-10 rounded-xl border border-[#82715D]/30 dark:border-[#D5C4A1]/20 bg-[#FFFDF8] dark:bg-[#171613]/90 pl-9 pr-3 text-sm text-[#171613] dark:text-[#E9E1D3] placeholder:text-[#82715D] focus:border-[#D5C4A1] focus:outline-none"
               />
               {debouncedQuery.length >= 2 && searchResults && (
-                <div className="absolute left-0 right-0 mt-2 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xl p-3 z-40 space-y-2">
+                <div className="absolute left-0 right-0 mt-2 rounded-2xl border border-[#82715D]/25 dark:border-[#D5C4A1]/20 bg-[#FAF6EE] dark:bg-[#211D19] shadow-2xl p-3 z-40 space-y-2">
                   {searchResults.drives.length === 0 && searchResults.experiences.length === 0 ? (
-                    <p className="text-xs text-slate-500 py-2 px-2">No matches in your college yet.</p>
+                    <p className="text-xs text-[#82715D] py-2 px-2">No matches found yet.</p>
                   ) : (
                     <>
                       {searchResults.drives.map((d) => (
@@ -240,9 +258,9 @@ export function AppShell() {
                             setSearchQuery('');
                             navigate('/drives');
                           }}
-                          className="w-full text-left rounded-xl px-3 py-2 text-xs hover:bg-slate-100 dark:hover:bg-slate-800"
+                          className="w-full text-left rounded-xl px-3 py-2 text-xs hover:bg-[#EAE1D0] dark:hover:bg-[#302B25]"
                         >
-                          <span className="font-bold text-indigo-600 dark:text-indigo-400">Drive: </span>
+                          <span className="font-bold text-[#82715D] dark:text-[#D5C4A1]">Drive: </span>
                           <span className="font-medium">{d.title}</span>
                         </button>
                       ))}
@@ -254,9 +272,9 @@ export function AppShell() {
                             setSearchQuery('');
                             navigate('/experiences');
                           }}
-                          className="w-full text-left rounded-xl px-3 py-2 text-xs hover:bg-slate-100 dark:hover:bg-slate-800"
+                          className="w-full text-left rounded-xl px-3 py-2 text-xs hover:bg-[#EAE1D0] dark:hover:bg-[#302B25]"
                         >
-                          <span className="font-bold text-amber-600 dark:text-amber-400">Story: </span>
+                          <span className="font-bold text-[#82715D] dark:text-[#D5C4A1]">Story: </span>
                           <span className="font-medium">
                             {e.companyName} — {e.role}
                           </span>
@@ -275,7 +293,7 @@ export function AppShell() {
               type="button"
               onClick={() => toggleTheme(true)}
               aria-label={`Switch to ${resolvedTheme === 'dark' ? 'light' : 'dark'} mode`}
-              className="rounded-xl p-2 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="rounded-xl p-2 text-[#5A4D3E] dark:text-[#D5C4A1] hover:bg-[#EAE1D0] dark:hover:bg-[#302B25]"
             >
               {resolvedTheme === 'dark' ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
             </button>
@@ -290,51 +308,53 @@ export function AppShell() {
                 }}
                 aria-label={`Notifications (${unreadCount} unread)`}
                 aria-expanded={notifOpen}
-                className="relative rounded-xl p-2 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="relative rounded-xl p-2 text-[#5A4D3E] dark:text-[#D5C4A1] hover:bg-[#EAE1D0] dark:hover:bg-[#302B25]"
               >
                 <Bell className="h-5 w-5" />
                 {unreadCount > 0 && (
-                  <span className="absolute top-1.5 right-1.5 flex h-2.5 w-2.5 rounded-full bg-amber-500 ring-2 ring-white dark:ring-slate-900" />
+                  <span className="absolute top-1.5 right-1.5 flex h-2.5 w-2.5 rounded-full bg-[#D5C4A1] ring-2 ring-[#211D19]" />
                 )}
               </button>
 
               {notifOpen && (
-                <div className="absolute right-0 mt-2 w-80 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xl p-3 z-40">
-                  <div className="flex items-center justify-between px-2 pb-2 border-b border-slate-100 dark:border-slate-800">
+                <div className="absolute right-0 mt-2 w-80 rounded-2xl border border-[#82715D]/30 dark:border-[#D5C4A1]/20 bg-[#FAF6EE] dark:bg-[#211D19] shadow-2xl p-3 z-40">
+                  <div className="flex items-center justify-between px-2 pb-2 border-b border-[#82715D]/15 dark:border-[#D5C4A1]/15">
                     <span className="text-sm font-bold">Notifications</span>
                     {unreadCount > 0 && (
                       <button
                         type="button"
                         onClick={() => markAllReadMutation.mutate()}
-                        className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+                        className="text-xs font-semibold text-[#82715D] dark:text-[#D5C4A1] hover:underline"
                       >
                         Mark all read
                       </button>
                     )}
                   </div>
-                  <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+                  <div className="max-h-72 overflow-y-auto divide-y divide-[#82715D]/10 dark:divide-[#D5C4A1]/10">
                     {notifications.length === 0 ? (
-                      <p className="py-6 text-center text-xs text-slate-500">All caught up!</p>
+                      <p className="py-6 text-center text-xs text-[#82715D]">All caught up!</p>
                     ) : (
                       notifications.map((n) => (
                         <div
                           key={n.id}
                           className={cn(
                             'py-2.5 px-2 text-xs space-y-0.5',
-                            !n.isRead && 'bg-indigo-50/50 dark:bg-indigo-500/5 rounded-xl'
+                            !n.isRead && 'bg-[#D5C4A1]/15 rounded-xl'
                           )}
                         >
-                          <p className="font-semibold text-slate-900 dark:text-white">{n.title}</p>
-                          <p className="text-slate-600 dark:text-slate-400">{n.message}</p>
+                          <p className="font-semibold text-[#171613] dark:text-[#E9E1D3]">
+                            {n.title}
+                          </p>
+                          <p className="text-[#5A4D3E] dark:text-[#A99B87]">{n.message}</p>
                         </div>
                       ))
                     )}
                   </div>
-                  <div className="pt-2 border-t border-slate-100 dark:border-slate-800 text-center">
+                  <div className="pt-2 border-t border-[#82715D]/15 dark:border-[#D5C4A1]/15 text-center">
                     <Link
                       to="/notifications"
                       onClick={() => setNotifOpen(false)}
-                      className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+                      className="text-xs font-semibold text-[#82715D] dark:text-[#D5C4A1] hover:underline"
                     >
                       Open Notification Center
                     </Link>
@@ -353,31 +373,31 @@ export function AppShell() {
                 }}
                 aria-label="Open profile menu"
                 aria-expanded={profileMenuOpen}
-                className="flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 hover:bg-slate-50 dark:hover:bg-slate-800"
+                className="flex items-center gap-2 rounded-xl border border-[#82715D]/25 dark:border-[#D5C4A1]/20 bg-[#FFFDF8] dark:bg-[#211D19] px-2.5 py-1.5 hover:bg-[#EAE1D0]/60 dark:hover:bg-[#302B25]"
               >
-                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-indigo-600 to-violet-600 text-xs font-bold text-white">
+                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#171613] border border-[#D5C4A1]/40 text-xs font-bold text-[#D5C4A1]">
                   {user?.name?.[0]?.toUpperCase() || 'A'}
                 </span>
                 <span className="hidden sm:block text-left leading-tight">
-                  <span className="block text-xs font-bold text-slate-900 dark:text-white max-w-[120px] truncate">
+                  <span className="block text-xs font-bold text-[#171613] dark:text-[#E9E1D3] max-w-[120px] truncate">
                     {user?.name}
                   </span>
-                  <span className="block text-[10px] uppercase tracking-wider text-indigo-600 dark:text-indigo-400 font-semibold">
-                    {user?.role}
+                  <span className="block text-[10px] uppercase tracking-wider text-[#82715D] dark:text-[#D5C4A1] font-semibold">
+                    {ROLE_LABELS[user?.role] || user?.role}
                   </span>
                 </span>
               </button>
 
               {profileMenuOpen && (
-                <div className="absolute right-0 mt-2 w-56 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xl p-2 z-40">
-                  <div className="px-3 py-2 border-b border-slate-100 dark:border-slate-800">
+                <div className="absolute right-0 mt-2 w-56 rounded-2xl border border-[#82715D]/25 dark:border-[#D5C4A1]/20 bg-[#FAF6EE] dark:bg-[#211D19] shadow-2xl p-2 z-40">
+                  <div className="px-3 py-2 border-b border-[#82715D]/15 dark:border-[#D5C4A1]/15">
                     <p className="text-xs font-bold truncate">{user?.name}</p>
-                    <p className="text-[11px] text-slate-500 truncate">{user?.email}</p>
+                    <p className="text-[11px] text-[#82715D] truncate">{user?.email}</p>
                   </div>
                   <Link
                     to="/profile"
                     onClick={() => setProfileMenuOpen(false)}
-                    className="mt-1 flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    className="mt-1 flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm text-[#211D19] dark:text-[#E9E1D3] hover:bg-[#EAE1D0] dark:hover:bg-[#302B25]"
                   >
                     <UserCircle className="h-4 w-4" aria-hidden="true" />
                     <span>My Profile</span>
@@ -385,7 +405,7 @@ export function AppShell() {
                   <button
                     type="button"
                     onClick={handleLogout}
-                    className="w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10"
+                    className="w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm text-[#B34038] dark:text-[#E07D75] hover:bg-[#B34038]/10"
                   >
                     <LogOut className="h-4 w-4" aria-hidden="true" />
                     <span>Sign out</span>

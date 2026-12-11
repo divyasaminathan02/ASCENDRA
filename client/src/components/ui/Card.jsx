@@ -4,10 +4,10 @@ export function Card({ children, glass = false, className = '', ...props }) {
   return (
     <div
       className={cn(
-        'rounded-2xl border border-slate-200/80 dark:border-slate-800 transition-colors',
+        'rounded-2xl border border-[#82715D]/25 dark:border-[#D5C4A1]/15 transition-colors',
         glass
           ? 'glass-surface shadow-glass dark:shadow-glass-dark'
-          : 'bg-white dark:bg-slate-900 shadow-sm',
+          : 'bg-[#FAF6EE] dark:bg-[#211D19] shadow-sm',
         className
       )}
       {...props}
@@ -23,7 +23,7 @@ export function CardHeader({ children, className = '' }) {
 
 export function CardTitle({ children, className = '' }) {
   return (
-    <h3 className={cn('text-lg font-bold text-slate-900 dark:text-slate-100', className)}>
+    <h3 className={cn('font-editorial text-lg font-semibold text-[#171613] dark:text-[#E9E1D3]', className)}>
       {children}
     </h3>
   );
@@ -31,7 +31,7 @@ export function CardTitle({ children, className = '' }) {
 
 export function CardDescription({ children, className = '' }) {
   return (
-    <p className={cn('text-sm text-slate-600 dark:text-slate-400 mt-1', className)}>{children}</p>
+    <p className={cn('text-sm text-[#5A4D3E] dark:text-[#A99B87] mt-1', className)}>{children}</p>
   );
 }
 
@@ -43,7 +43,7 @@ export function CardFooter({ children, className = '' }) {
   return (
     <div
       className={cn(
-        'px-6 py-4 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between',
+        'px-6 py-4 border-t border-[#82715D]/15 dark:border-[#D5C4A1]/10 flex items-center justify-between',
         className
       )}
     >

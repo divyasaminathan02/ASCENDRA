@@ -4,16 +4,16 @@ import { cn } from '@/utils/cn';
 
 const VARIANTS = {
   primary:
-    'bg-indigo-600 text-white hover:bg-indigo-700 active:bg-indigo-800 shadow-sm shadow-indigo-500/20 dark:bg-indigo-500 dark:hover:bg-indigo-400',
+    'bg-[#82715D] text-[#FAF6EE] hover:bg-[#6E5E4B] dark:bg-[#D5C4A1] dark:text-[#171613] dark:hover:bg-[#E9E1D3] shadow-sm shadow-black/20 font-semibold',
   secondary:
-    'bg-slate-100 text-slate-900 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700',
+    'bg-[#EAE1D0] text-[#171613] hover:bg-[#DFD2BA] dark:bg-[#302B25] dark:text-[#E9E1D3] dark:hover:bg-[#3D362E]',
   outline:
-    'border border-slate-300 dark:border-slate-700 bg-transparent text-slate-800 dark:text-slate-200 hover:bg-slate-100/70 dark:hover:bg-slate-800/70',
+    'border border-[#82715D]/40 dark:border-[#D5C4A1]/30 bg-transparent text-[#211D19] dark:text-[#E9E1D3] hover:bg-[#82715D]/10 dark:hover:bg-[#D5C4A1]/10',
   ghost:
-    'bg-transparent text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800',
+    'bg-transparent text-[#3E362C] dark:text-[#C8BCA8] hover:bg-[#82715D]/10 dark:hover:bg-[#302B25]/80',
   amber:
-    'bg-amber-500 text-slate-950 hover:bg-amber-400 shadow-sm shadow-amber-500/20 font-semibold',
-  danger: 'bg-red-600 text-white hover:bg-red-700 dark:bg-red-500 dark:hover:bg-red-400',
+    'bg-[#D5C4A1] text-[#171613] hover:bg-[#E9E1D3] shadow-sm shadow-black/25 font-semibold',
+  danger: 'bg-[#B34038] text-white hover:bg-[#99342D] dark:bg-[#C94D44] dark:hover:bg-[#B34038]',
 };
 
 const SIZES = {
@@ -42,7 +42,7 @@ export const Button = forwardRef(function Button(
       disabled={disabled || loading}
       aria-busy={loading || undefined}
       className={cn(
-        'inline-flex items-center justify-center font-semibold transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-950 disabled:opacity-55 disabled:pointer-events-none select-none',
+        'inline-flex items-center justify-center font-semibold transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D5C4A1] focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#171613] disabled:opacity-55 disabled:pointer-events-none select-none',
         VARIANTS[variant] || VARIANTS.primary,
         SIZES[size] || SIZES.md,
         className

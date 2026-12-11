@@ -8,6 +8,7 @@ import { env } from '../config/env.js';
 import { Errors } from '../utils/AppError.js';
 import { validate } from '../middleware/validate.js';
 import { requireAuth } from '../middleware/auth.js';
+import { escapeRegex } from '../utils/regex.js';
 import {
   generateRandomToken,
   getRefreshCookieOptions,
@@ -27,7 +28,7 @@ const router = express.Router();
 
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 40,
+  max: env.NODE_ENV === 'production' ? 40 : 200,
   standardHeaders: true,
   legacyHeaders: false,
   message: {
@@ -39,6 +40,20 @@ const authLimiter = rateLimit({
   },
 });
 
+const optionalNumberField = (min, max) =>
+  z.preprocess(
+    (val) => (val === '' || val === null || val === undefined ? undefined : val),
+    z.coerce.number().int().min(min).max(max).optional()
+  );
+
+const optionalUrlField = z
+  .string()
+  .trim()
+  .max(250)
+  .optional()
+  .default('')
+  .refine((v) => v === '' || /^https?:\/\/.+/i.test(v), 'URL must start with http:// or https://');
+
 const registerSchema = z.object({
   name: z.string().trim().min(2, 'Name must be at least 2 characters').max(120),
   email: z.string().trim().email('Please enter a valid email address').toLowerCase(),
@@ -46,14 +61,30 @@ const registerSchema = z.object({
     .string()
     .min(8, 'Password must be at least 8 characters')
     .max(72, 'Password is too long'),
-  collegeId: z.string().trim().optional(),
+  role: z.enum(['incoming_student', 'student', 'alumni']).default('student'),
+  collegeId: z.string().trim().optional().default(''),
   collegeCode: z.string().trim().toUpperCase().optional(),
-  role: z.enum(['student', 'alumni']).default('student'),
-  department: z.string().trim().max(80).optional().default(''),
-  graduationYear: z.preprocess(
-    (val) => (val === '' || val === null || val === undefined ? undefined : val),
-    z.coerce.number().int().min(1990).max(2040).optional()
-  ),
+
+  // Incoming Student fields
+  interestedCollegeIds: z.array(z.string().trim()).max(10).optional().default([]),
+  interestedDegree: z.string().trim().max(100).optional().default(''),
+  interestedDepartment: z.string().trim().max(100).optional().default(''),
+  expectedAdmissionYear: optionalNumberField(2020, 2040),
+  location: z.string().trim().max(120).optional().default(''),
+
+  // Current Student & Alumni fields
+  degree: z.string().trim().max(100).optional().default(''),
+  department: z.string().trim().max(100).optional().default(''),
+  admissionYear: optionalNumberField(1980, 2040),
+  graduationYear: optionalNumberField(1980, 2040),
+  currentAcademicYear: z.string().trim().max(40).optional().default(''),
+  currentSemester: z.string().trim().max(40).optional().default(''),
+
+  // Alumni fields
+  currentCompany: z.string().trim().max(140).optional().default(''),
+  currentJobRole: z.string().trim().max(120).optional().default(''),
+  isOpenToMentor: z.boolean().optional().default(false),
+  linkedin: optionalUrlField,
 });
 
 const loginSchema = z.object({
@@ -93,21 +124,38 @@ async function issueSessionTokens(user, res) {
   return accessToken;
 }
 
-// Public college list for registration dropdown
-router.get('/colleges', async (_req, res, next) => {
+// Public searchable college list for registration dropdown and selectors
+router.get('/colleges', async (req, res, next) => {
   try {
-    const colleges = await College.find({ isActive: true })
-      .select('name code city state isSample')
-      .sort({ name: 1 })
+    const search = String(req.query.search || '').trim();
+    const city = String(req.query.city || '').trim();
+    const filter = { isActive: true };
+
+    if (search) {
+      const rx = { $regex: escapeRegex(search), $options: 'i' };
+      filter.$or = [{ name: rx }, { code: rx }, { city: rx }, { state: rx }, { location: rx }];
+    }
+    if (city && city !== 'all') {
+      filter.city = { $regex: escapeRegex(city), $options: 'i' };
+    }
+
+    const colleges = await College.find(filter)
+      .select('name code city state location collegeType degreesOffered logoUrl isSample')
+      .sort({ isSample: 1, name: 1 })
       .lean();
+
     res.json({
       success: true,
       data: colleges.map((c) => ({
         id: c._id.toString(),
         name: c.name,
         code: c.code,
-        city: c.city,
-        state: c.state,
+        city: c.city || '',
+        state: c.state || '',
+        location: c.location || [c.city, c.state].filter(Boolean).join(', '),
+        collegeType: c.collegeType || 'Engineering College',
+        degreesOffered: c.degreesOffered || [],
+        logoUrl: c.logoUrl || '',
         isSample: Boolean(c.isSample),
       })),
     });
@@ -118,8 +166,29 @@ router.get('/colleges', async (_req, res, next) => {
 
 router.post('/register', authLimiter, validate({ body: registerSchema }), async (req, res, next) => {
   try {
-    const { name, email, password, collegeId, collegeCode, role, department, graduationYear } =
-      req.body;
+    const {
+      name,
+      email,
+      password,
+      role,
+      collegeId,
+      collegeCode,
+      interestedCollegeIds,
+      interestedDegree,
+      interestedDepartment,
+      expectedAdmissionYear,
+      location,
+      degree,
+      department,
+      admissionYear,
+      graduationYear,
+      currentAcademicYear,
+      currentSemester,
+      currentCompany,
+      currentJobRole,
+      isOpenToMentor,
+      linkedin,
+    } = req.body;
 
     const existing = await User.findOne({ email });
     if (existing) {
@@ -127,42 +196,90 @@ router.post('/register', authLimiter, validate({ body: registerSchema }), async 
     }
 
     let college = null;
-    if (collegeId) {
-      if (!mongoose.isValidObjectId(collegeId)) {
+    if (role !== 'incoming_student') {
+      if (collegeId) {
+        if (!mongoose.isValidObjectId(collegeId)) {
+          throw Errors.badRequest('Please select a valid active college.');
+        }
+        college = await College.findOne({ _id: collegeId, isActive: true });
+      } else if (collegeCode) {
+        college = await College.findOne({ code: collegeCode.toUpperCase(), isActive: true });
+      } else {
+        throw Errors.badRequest(
+          role === 'alumni'
+            ? 'Please select your graduated college.'
+            : 'Please select your enrolled college.'
+        );
+      }
+
+      if (!college) {
         throw Errors.badRequest('Please select a valid active college.');
       }
-      college = await College.findOne({ _id: collegeId, isActive: true });
-    } else if (collegeCode) {
-      college = await College.findOne({ code: collegeCode.toUpperCase(), isActive: true });
-    } else {
-      college = await College.findOne({ isActive: true }).sort({ createdAt: 1 });
     }
 
-    if (!college) {
-      throw Errors.badRequest('Please select a valid active college.');
+    const validInterestedCollegeIds = [];
+    for (const cid of interestedCollegeIds || []) {
+      if (mongoose.isValidObjectId(cid)) {
+        const existsCol = await College.exists({ _id: cid, isActive: true });
+        if (existsCol) validInterestedCollegeIds.push(cid);
+      }
     }
 
     const passwordHash = await bcrypt.hash(password, 12);
     const { raw: verifyToken, hash: verifyHash } = generateRandomToken();
 
+    const defaultHeadline =
+      role === 'incoming_student'
+        ? `Incoming ${interestedDegree || 'Engineering'} Student${interestedDepartment ? ` • ${interestedDepartment}` : ''}`
+        : role === 'alumni'
+          ? `${currentJobRole || 'Alumni'}${currentCompany ? ` at ${currentCompany}` : ''}${college?.name ? ` • ${college.code}` : ''}`
+          : `${degree || 'Undergraduate'} Student${department ? ` in ${department}` : ''}${college?.code ? ` • ${college.code}` : ''}`;
+
+    const initialEducation =
+      college && role !== 'incoming_student'
+        ? [
+            {
+              collegeName: college.name,
+              degree: degree || 'B.Tech',
+              department: department || '',
+              startYear: admissionYear || undefined,
+              endYear: graduationYear || undefined,
+            },
+          ]
+        : [];
+
     const createdUser = await User.create({
-      collegeId: college._id,
+      collegeId: college ? college._id : null,
       name,
       email,
       passwordHash,
       role,
+      headline: defaultHeadline,
+      location: location || (college ? [college.city, college.state].filter(Boolean).join(', ') : ''),
+      interestedCollegeIds: validInterestedCollegeIds,
+      interestedDegree,
+      interestedDepartment,
+      expectedAdmissionYear,
+      degree: degree || (role !== 'incoming_student' ? 'B.Tech' : ''),
       department,
+      admissionYear,
       graduationYear,
-      readinessScore: 35,
+      currentAcademicYear,
+      currentSemester,
+      currentCompany: role === 'alumni' ? currentCompany : '',
+      currentJobRole: role === 'alumni' ? currentJobRole : '',
+      isOpenToMentor: role === 'alumni' ? Boolean(isOpenToMentor) : false,
+      education: initialEducation,
+      links: { linkedin: linkedin || '' },
+      readinessScore: role === 'incoming_student' ? 0 : 35,
       isEmailVerified: false,
       emailVerificationTokenHash: verifyHash,
       emailVerificationExpiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
     });
 
-    const populatedUser = await User.findById(createdUser._id).populate(
-      'collegeId',
-      'name code city isSample'
-    );
+    const populatedUser = await User.findById(createdUser._id)
+      .populate('collegeId', 'name code city state logoUrl isSample')
+      .populate('interestedCollegeIds', 'name code city state logoUrl');
 
     const accessToken = await issueSessionTokens(populatedUser, res);
     const emailPreview = await sendVerificationEmailStub({
@@ -172,16 +289,21 @@ router.post('/register', authLimiter, validate({ body: registerSchema }), async 
     });
 
     await Notification.create({
-      collegeId: college._id,
+      collegeId: college ? college._id : null,
       userId: populatedUser._id,
       title: 'Welcome to ASCENDRA!',
-      message: 'Complete your profile and upload your resume to unlock your readiness score.',
+      message:
+        role === 'incoming_student'
+          ? 'Explore colleges, compare historical placement records, and connect with alumni.'
+          : role === 'alumni'
+            ? 'Share verified interview experiences and mentor current students from your college.'
+            : 'Complete your profile, explore company insights, and upload your resume to unlock readiness analytics.',
       type: 'info',
-      link: '/profile',
+      link: role === 'incoming_student' ? '/colleges' : '/profile',
     });
 
     await recordAudit({
-      collegeId: college._id,
+      collegeId: college ? college._id : undefined,
       actorId: populatedUser._id,
       actorRole: populatedUser.role,
       action: 'USER_REGISTERED',
@@ -208,7 +330,8 @@ router.post('/login', authLimiter, validate({ body: loginSchema }), async (req, 
     const { email, password } = req.body;
     const user = await User.findOne({ email })
       .select('+passwordHash')
-      .populate('collegeId', 'name code city isSample');
+      .populate('collegeId', 'name code city state logoUrl isSample')
+      .populate('interestedCollegeIds', 'name code city state logoUrl');
 
     if (!user) {
       throw Errors.unauthorized('Incorrect email or password.');
@@ -259,7 +382,8 @@ router.post('/refresh', async (req, res, next) => {
 
     const user = await User.findById(decoded.sub)
       .select('+refreshTokens')
-      .populate('collegeId', 'name code city isSample');
+      .populate('collegeId', 'name code city state logoUrl isSample')
+      .populate('interestedCollegeIds', 'name code city state logoUrl');
 
     if (!user || !user.isActive) {
       res.clearCookie(REFRESH_COOKIE_NAME, getRefreshCookieOptions());
@@ -272,14 +396,12 @@ router.post('/refresh', async (req, res, next) => {
     );
 
     if (!matchingEntry) {
-      // Possible token reuse: clear stored tokens and force fresh sign-in
       user.refreshTokens = [];
       await user.save();
       res.clearCookie(REFRESH_COOKIE_NAME, getRefreshCookieOptions());
       throw Errors.unauthorized('Refresh session expired or revoked. Please sign in again.');
     }
 
-    // Rotate refresh token
     const { token: newRefreshToken } = signRefreshToken(user);
     const expiresAt = new Date(Date.now() + env.JWT_REFRESH_EXPIRES_DAYS * 24 * 60 * 60 * 1000);
     user.refreshTokens = user.refreshTokens
@@ -315,16 +437,11 @@ router.post('/logout', async (req, res, next) => {
           { $pull: { refreshTokens: { tokenHash } } }
         );
       } catch {
-        // Ignore expired/invalid token on logout
+        // Ignore expired/invalid cookie during logout
       }
     }
-
-    res.clearCookie(REFRESH_COOKIE_NAME, {
-      ...getRefreshCookieOptions(),
-      maxAge: undefined,
-    });
-
-    res.json({ success: true, data: { message: 'Signed out successfully.' } });
+    res.clearCookie(REFRESH_COOKIE_NAME, getRefreshCookieOptions());
+    res.json({ success: true, data: { message: 'Signed out cleanly.' } });
   } catch (err) {
     next(err);
   }
@@ -336,11 +453,10 @@ router.post(
   validate({ body: forgotPasswordSchema }),
   async (req, res, next) => {
     try {
-      const { email } = req.body;
-      const user = await User.findOne({ email });
-      let devPreviewUrl = null;
+      const user = await User.findOne({ email: req.body.email });
+      let previewUrl = null;
 
-      if (user && user.isActive) {
+      if (user) {
         const { raw, hash } = generateRandomToken();
         user.passwordResetTokenHash = hash;
         user.passwordResetExpiresAt = new Date(Date.now() + 30 * 60 * 1000);
@@ -351,15 +467,15 @@ router.post(
           name: user.name,
           token: raw,
         });
-        devPreviewUrl = preview.previewUrl;
+        previewUrl = preview.previewUrl;
       }
 
       res.json({
         success: true,
         data: {
           message:
-            'If an account exists for that email, we prepared password reset instructions.',
-          ...(env.NODE_ENV !== 'production' && devPreviewUrl ? { devPreviewUrl } : {}),
+            'If an account exists with that email, we prepared a password reset link for you.',
+          ...(env.NODE_ENV !== 'production' && previewUrl ? { resetPreviewUrl: previewUrl } : {}),
         },
       });
     } catch (err) {
@@ -374,26 +490,24 @@ router.post(
   validate({ body: resetPasswordSchema }),
   async (req, res, next) => {
     try {
-      const { token, password } = req.body;
-      const tokenHash = hashToken(token);
-
+      const tokenHash = hashToken(req.body.token);
       const user = await User.findOne({
         passwordResetTokenHash: tokenHash,
         passwordResetExpiresAt: { $gt: new Date() },
-      }).select('+passwordResetTokenHash +passwordResetExpiresAt +refreshTokens');
+      });
 
       if (!user) {
-        throw Errors.badRequest('This reset link is invalid or has expired.', null, 'INVALID_RESET_TOKEN');
+        throw Errors.badRequest('This reset link is invalid or has expired.');
       }
 
-      user.passwordHash = await bcrypt.hash(password, 12);
+      user.passwordHash = await bcrypt.hash(req.body.password, 12);
       user.passwordResetTokenHash = undefined;
       user.passwordResetExpiresAt = undefined;
       user.refreshTokens = [];
       await user.save();
 
       await recordAudit({
-        collegeId: user.collegeId,
+        collegeId: user.collegeId || undefined,
         actorId: user._id,
         actorRole: user.role,
         action: 'PASSWORD_RESET',
@@ -404,7 +518,7 @@ router.post(
 
       res.json({
         success: true,
-        data: { message: 'Password updated! You can now sign in with your new password.' },
+        data: { message: 'Your password has been updated. You can now sign in.' },
       });
     } catch (err) {
       next(err);
@@ -415,18 +529,16 @@ router.post(
 router.post('/send-verification', requireAuth, async (req, res, next) => {
   try {
     if (req.user.isEmailVerified) {
-      return res.json({
-        success: true,
-        data: { message: 'Your email is already verified.' },
-      });
+      return res.json({ success: true, data: { message: 'Email is already verified.' } });
     }
-
     const { raw, hash } = generateRandomToken();
     await User.updateOne(
       { _id: req.user._id },
       {
-        emailVerificationTokenHash: hash,
-        emailVerificationExpiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+        $set: {
+          emailVerificationTokenHash: hash,
+          emailVerificationExpiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+        },
       }
     );
 
@@ -436,15 +548,15 @@ router.post('/send-verification', requireAuth, async (req, res, next) => {
       token: raw,
     });
 
-    res.json({
+    return res.json({
       success: true,
       data: {
-        message: 'Verification email sent! Check server logs or use the preview link in dev mode.',
-        ...(env.NODE_ENV !== 'production' ? { devPreviewUrl: preview.previewUrl } : {}),
+        message: 'Verification email prepared.',
+        ...(env.NODE_ENV !== 'production' ? { verificationPreviewUrl: preview.previewUrl } : {}),
       },
     });
   } catch (err) {
-    next(err);
+    return next(err);
   }
 });
 
@@ -457,11 +569,7 @@ router.post('/verify-email', validate({ body: verifyEmailSchema }), async (req, 
     });
 
     if (!user) {
-      throw Errors.badRequest(
-        'This verification link is invalid or has expired.',
-        null,
-        'INVALID_VERIFICATION_TOKEN'
-      );
+      throw Errors.badRequest('Verification link is invalid or expired.');
     }
 
     user.isEmailVerified = true;
@@ -469,10 +577,7 @@ router.post('/verify-email', validate({ body: verifyEmailSchema }), async (req, 
     user.emailVerificationExpiresAt = undefined;
     await user.save();
 
-    res.json({
-      success: true,
-      data: { message: 'Email verified! Your ASCENDRA profile is now verified.' },
-    });
+    res.json({ success: true, data: { message: 'Email verified successfully. Rise ready!' } });
   } catch (err) {
     next(err);
   }

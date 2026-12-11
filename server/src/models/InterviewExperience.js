@@ -44,10 +44,13 @@ const interviewExperienceSchema = new mongoose.Schema(
       required: true,
       index: true,
     },
+    authorCollegeName: { type: String, trim: true, maxlength: 160, default: '' },
+    graduationYear: { type: Number, min: 1990, max: 2040 },
     companyId: { type: mongoose.Schema.Types.ObjectId, ref: 'Company', index: true },
     companyName: { type: String, required: true, trim: true, maxlength: 140 },
     role: { type: String, required: true, trim: true, maxlength: 120 },
     year: { type: Number, min: 2018, max: 2035, default: 2026, index: true },
+    interviewYear: { type: Number, min: 2015, max: 2035 },
     outcome: {
       type: String,
       enum: ['selected', 'rejected', 'waitlisted', 'ongoing'],
@@ -60,9 +63,22 @@ const interviewExperienceSchema = new mongoose.Schema(
     },
     roundsSummary: { type: [roundSummarySchema], default: [] },
     questionsAsked: { type: [String], default: [] },
-    tips: { type: String, trim: true, maxlength: 2000 },
+    technicalQuestions: { type: [String], default: [] },
+    codingProblems: { type: [String], default: [] },
+    aptitudeQuestions: { type: [String], default: [] },
+    hrQuestions: { type: [String], default: [] },
+    topicsCovered: { type: [String], default: [] },
+    tips: { type: String, trim: true, maxlength: 2500 },
+    supportingDocumentUrl: { type: String, trim: true, maxlength: 400, default: '' },
+    supportingDocumentName: { type: String, trim: true, maxlength: 200, default: '' },
     isAnonymous: { type: Boolean, default: false },
     isVerifiedPost: { type: Boolean, default: false, index: true },
+    contributionType: {
+      type: String,
+      enum: ['community', 'verified_alumni', 'official'],
+      default: 'community',
+      index: true,
+    },
     verificationStatus: {
       type: String,
       enum: ['pending', 'approved', 'rejected'],
@@ -84,6 +100,7 @@ const interviewExperienceSchema = new mongoose.Schema(
 
 interviewExperienceSchema.index({ collegeId: 1, verificationStatus: 1, createdAt: -1 });
 interviewExperienceSchema.index({ collegeId: 1, companyName: 1, role: 1, year: -1 });
+interviewExperienceSchema.index({ verificationStatus: 1, topicsCovered: 1, companyName: 1 });
 
 export const InterviewExperience = mongoose.model(
   'InterviewExperience',

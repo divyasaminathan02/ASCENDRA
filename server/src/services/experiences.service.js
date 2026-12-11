@@ -1,3 +1,5 @@
+import { roleToCategory } from '../models/User.js';
+
 export function serializeExperience(expDoc, viewer) {
   const exp = typeof expDoc.toObject === 'function' ? expDoc.toObject() : expDoc;
   const viewerId = viewer?._id?.toString() || viewer?.id?.toString() || '';
@@ -7,21 +9,52 @@ export function serializeExperience(expDoc, viewer) {
 
   const authorRole = exp.authorId?.role || 'student';
   const hideAuthor = Boolean(exp.isAnonymous && !isOwner && !isModerator);
+  const contributionType =
+    exp.contributionType ||
+    (exp.isVerifiedPost && exp.verificationStatus === 'approved' && authorRole === 'alumni'
+      ? 'verified_alumni'
+      : 'community');
 
   return {
     ...exp,
     id: exp._id?.toString(),
+    contributionType,
     author: hideAuthor
-      ? { id: null, name: 'Anonymous Student', role: authorRole, department: '', graduationYear: null }
+      ? {
+          id: null,
+          name: 'Anonymous Student',
+          role: authorRole,
+          userCategory: roleToCategory(authorRole),
+          department: '',
+          graduationYear: exp.graduationYear || null,
+          currentCompany: '',
+          currentJobRole: '',
+          avatarUrl: '',
+        }
       : {
           id: authorIdStr,
           name: exp.authorId?.name || 'Campus Member',
           role: authorRole,
+          userCategory: roleToCategory(authorRole),
           department: exp.authorId?.department || '',
-          graduationYear: exp.authorId?.graduationYear || null,
+          graduationYear: exp.authorId?.graduationYear || exp.graduationYear || null,
+          currentCompany: exp.authorId?.currentCompany || '',
+          currentJobRole: exp.authorId?.currentJobRole || '',
+          avatarUrl: exp.authorId?.avatarUrl || '',
         },
+    college:
+      exp.collegeId && typeof exp.collegeId === 'object' && exp.collegeId.name
+        ? {
+            id: exp.collegeId._id?.toString(),
+            name: exp.collegeId.name,
+            code: exp.collegeId.code,
+            city: exp.collegeId.city,
+          }
+        : undefined,
     isOwner,
-    isVerifiedAlumni: Boolean(exp.isVerifiedPost && exp.verificationStatus === 'approved' && authorRole === 'alumni'),
+    isVerifiedAlumni: Boolean(
+      exp.isVerifiedPost && exp.verificationStatus === 'approved' && authorRole === 'alumni'
+    ),
     upvoteCount: exp.upvotes?.length || 0,
     hasUpvoted: Boolean(viewerId && (exp.upvotes || []).some((id) => id.toString() === viewerId)),
     bookmarkCount: exp.bookmarks?.length || 0,
@@ -51,10 +84,12 @@ export function applyModerationDecision({ experience, action, moderatorId, reaso
   if (action === 'approve') {
     experience.verificationStatus = 'approved';
     experience.isVerifiedPost = authorRole === 'alumni';
+    experience.contributionType = authorRole === 'alumni' ? 'verified_alumni' : 'official';
     experience.verifiedBy = moderatorId;
   } else if (action === 'reject') {
     experience.verificationStatus = 'rejected';
     experience.isVerifiedPost = false;
+    experience.contributionType = 'community';
     experience.verifiedBy = moderatorId;
   }
 

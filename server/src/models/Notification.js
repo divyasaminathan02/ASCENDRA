@@ -9,6 +9,11 @@ export const NOTIFICATION_TYPES = [
   'drive',
   'success',
   'warning',
+  'connection',
+  'mentorship',
+  'comment',
+  'like',
+  'assessment',
 ];
 
 const notificationSchema = new mongoose.Schema(
@@ -16,7 +21,8 @@ const notificationSchema = new mongoose.Schema(
     collegeId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'College',
-      required: true,
+      required: false,
+      default: null,
       index: true,
     },
     userId: {
@@ -41,6 +47,7 @@ const notificationSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+notificationSchema.index({ userId: 1, isRead: 1, createdAt: -1 });
 notificationSchema.index({ collegeId: 1, userId: 1, isRead: 1, createdAt: -1 });
 
 export const Notification = mongoose.model('Notification', notificationSchema);

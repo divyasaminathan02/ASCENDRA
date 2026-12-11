@@ -1,7 +1,7 @@
 import { useId } from 'react';
 import { cn } from '@/utils/cn';
 
-export function AscendraLogo({ size = 'md', showTagline = false, className = '' }) {
+export function AscendraLogo({ size = 'md', showTagline = false, lightText = false, className = '' }) {
   const gradId = useId();
   const sizes = {
     sm: { icon: 28, text: 'text-base', sub: 'text-[10px]' },
@@ -22,22 +22,29 @@ export function AscendraLogo({ size = 'md', showTagline = false, className = '' 
       >
         <defs>
           <linearGradient id={gradId} x1="8" y1="56" x2="56" y2="8" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="#4f46e5" />
-            <stop offset="100%" stopColor="#7c3aed" />
+            <stop offset="0%" stopColor="#171613" />
+            <stop offset="100%" stopColor="#302B25" />
           </linearGradient>
         </defs>
-        <rect width="64" height="64" rx="16" fill={`url(#${gradId})`} />
+        <rect
+          width="64"
+          height="64"
+          rx="16"
+          fill={`url(#${gradId})`}
+          stroke="#D5C4A1"
+          strokeWidth="2.5"
+        />
         <path
           d="M16 46h8v-9h9v-9h9v-9"
-          stroke="#ffffff"
-          strokeWidth="4.5"
+          stroke="#E9E1D3"
+          strokeWidth="4.2"
           strokeLinecap="round"
           strokeLinejoin="round"
         />
         <path
           d="M35 19h11v11"
-          stroke="#fbbf24"
-          strokeWidth="4.5"
+          stroke="#D5C4A1"
+          strokeWidth="4.2"
           strokeLinecap="round"
           strokeLinejoin="round"
         />
@@ -45,14 +52,23 @@ export function AscendraLogo({ size = 'md', showTagline = false, className = '' 
       <div className="flex flex-col leading-none">
         <span
           className={cn(
-            'font-extrabold tracking-tight bg-gradient-to-r from-indigo-600 via-violet-600 to-indigo-500 dark:from-indigo-400 dark:via-violet-400 dark:to-amber-300 bg-clip-text text-transparent',
+            'font-editorial font-bold tracking-[0.06em]',
+            lightText
+              ? 'text-[#E9E1D3]'
+              : 'text-[#171613] dark:text-[#E9E1D3]',
             cfg.text
           )}
         >
           ASCENDRA
         </span>
         {showTagline && (
-          <span className={cn('font-medium text-slate-500 dark:text-slate-400 mt-0.5', cfg.sub)}>
+          <span
+            className={cn(
+              'font-medium tracking-wider uppercase mt-0.5',
+              lightText ? 'text-[#D5C4A1]' : 'text-[#82715D] dark:text-[#D5C4A1]',
+              cfg.sub
+            )}
+          >
             Rise ready.
           </span>
         )}

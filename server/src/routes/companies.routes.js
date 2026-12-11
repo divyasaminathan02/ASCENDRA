@@ -1,6 +1,6 @@
 import express from 'express';
 import mongoose from 'mongoose';
-import { requireAuth, scopeCollege } from '../middleware/auth.js';
+import { requireAuth, requireEnrolledCollege, scopeCollege } from '../middleware/auth.js';
 import {
   College,
   Company,
@@ -60,7 +60,7 @@ router.get('/logo/:identifier', async (req, res, next) => {
 
 router.use(requireAuth, scopeCollege);
 
-router.get('/analytics/college', async (req, res, next) => {
+router.get('/analytics/college', requireEnrolledCollege, async (req, res, next) => {
   try {
     const [companies, drivesCount, experiencesCount, verifiedRecords] = await Promise.all([
       Company.find({ ...req.collegeFilter }).lean(),
@@ -178,7 +178,9 @@ router.get('/', async (req, res, next) => {
       ])
     );
 
-    const scopeClauses = [{ isGlobalCatalog: true }, { ...req.collegeFilter }];
+    const scopeClauses = req.collegeId
+      ? [{ isGlobalCatalog: true }, { collegeId: req.collegeId }]
+      : [{ isGlobalCatalog: true }];
     const andClauses = [{ $or: scopeClauses }];
 
     if (search) {
@@ -337,7 +339,9 @@ router.get('/', async (req, res, next) => {
 router.get('/:id', async (req, res, next) => {
   try {
     const idParam = String(req.params.id || '').trim();
-    const scopeOr = [{ isGlobalCatalog: true }, { ...req.collegeFilter }];
+    const scopeOr = req.collegeId
+      ? [{ isGlobalCatalog: true }, { collegeId: req.collegeId }]
+      : [{ isGlobalCatalog: true }];
     const matchClauses = [{ slug: idParam.toLowerCase() }];
     if (mongoose.Types.ObjectId.isValid(idParam)) {
       matchClauses.unshift({ _id: idParam });
@@ -351,15 +355,21 @@ router.get('/:id', async (req, res, next) => {
       throw Errors.notFound('Company not found.');
     }
 
+    const expScope = req.collegeId ? { collegeId: req.collegeId } : {};
+
     const [drives, questions, experiences, rawRecords] = await Promise.all([
-      PlacementDrive.find({ ...req.collegeFilter, companyId: company._id })
-        .sort({ deadline: 1 })
-        .lean(),
-      Question.find({ ...req.collegeFilter, companyId: company._id })
-        .sort({ reportedCount: -1, difficulty: 1 })
-        .lean(),
+      req.collegeId
+        ? PlacementDrive.find({ collegeId: req.collegeId, companyId: company._id })
+            .sort({ deadline: 1 })
+            .lean()
+        : Promise.resolve([]),
+      req.collegeId
+        ? Question.find({ collegeId: req.collegeId, companyId: company._id })
+            .sort({ reportedCount: -1, difficulty: 1 })
+            .lean()
+        : Promise.resolve([]),
       InterviewExperience.find({
-        ...req.collegeFilter,
+        ...expScope,
         verificationStatus: 'approved',
         $or: [{ companyId: company._id }, { companyName: company.name }],
       })

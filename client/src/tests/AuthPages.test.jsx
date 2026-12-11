@@ -29,20 +29,20 @@ function renderWithProviders(ui, initialRoute = '/register') {
   );
 }
 
-describe('ASCENDRA Auth Pages (Register & Login)', () => {
+describe('ASCENDRA Auth Pages (3-Category Ecosystem)', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
   });
 
-  it('populates College dropdown on RegisterPage and submits account creation', async () => {
+  it('supports Current Student registration via searchable college selector', async () => {
     const getSpy = vi.spyOn(api, 'get').mockImplementation(async (url) => {
       if (url === '/auth/colleges') {
         return {
           data: {
             success: true,
             data: [
-              { id: 'col-1', name: 'IIT Bombay', code: 'IITB' },
-              { id: 'col-2', name: 'NIT Trichy', code: 'NITT' },
+              { id: 'col-1', name: 'IIT Bombay', code: 'IITB', city: 'Mumbai', state: 'Maharashtra' },
+              { id: 'col-2', name: 'NIT Trichy', code: 'NITT', city: 'Tiruchirappalli', state: 'Tamil Nadu' },
             ],
           },
         };
@@ -51,9 +51,7 @@ describe('ASCENDRA Auth Pages (Register & Login)', () => {
     });
 
     const postSpy = vi.spyOn(api, 'post').mockImplementation(async (url, payload) => {
-      if (url === '/auth/refresh') {
-        throw new Error('No session');
-      }
+      if (url === '/auth/refresh') throw new Error('No session');
       if (url === '/auth/register') {
         return {
           data: {
@@ -71,8 +69,20 @@ describe('ASCENDRA Auth Pages (Register & Login)', () => {
     renderWithProviders(<RegisterPage />, '/register');
 
     await waitFor(() => {
-      expect(screen.getByRole('option', { name: 'IIT Bombay (IITB)' })).toBeInTheDocument();
+      expect(
+        screen.getByRole('button', { name: /Search your university or college/i })
+      ).toBeInTheDocument();
     });
+
+    fireEvent.click(
+      screen.getByRole('button', { name: /Search your university or college/i })
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('IIT Bombay')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText('IIT Bombay'));
 
     fireEvent.change(screen.getByPlaceholderText('Aarav Sharma'), {
       target: { value: 'Divya Student' },
@@ -83,11 +93,8 @@ describe('ASCENDRA Auth Pages (Register & Login)', () => {
     fireEvent.change(screen.getByPlaceholderText('At least 8 characters'), {
       target: { value: 'StrongPass123!' },
     });
-    fireEvent.change(screen.getByLabelText('College'), {
-      target: { value: 'col-1' },
-    });
 
-    fireEvent.click(screen.getByRole('button', { name: /Create account/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Create ASCENDRA Account/i }));
 
     await waitFor(() => {
       expect(postSpy).toHaveBeenCalledWith(
@@ -103,18 +110,68 @@ describe('ASCENDRA Auth Pages (Register & Login)', () => {
     expect(getSpy).toHaveBeenCalledWith('/auth/colleges');
   });
 
+  it('supports Incoming Student registration without requiring enrolled college', async () => {
+    vi.spyOn(api, 'get').mockResolvedValue({
+      data: {
+        success: true,
+        data: [{ id: 'col-1', name: 'IIT Madras', code: 'IITM', city: 'Chennai', state: 'Tamil Nadu' }],
+      },
+    });
+
+    const postSpy = vi.spyOn(api, 'post').mockImplementation(async (url, payload) => {
+      if (url === '/auth/refresh') throw new Error('No session');
+      if (url === '/auth/register') {
+        return {
+          data: {
+            success: true,
+            data: {
+              accessToken: 'inc-token',
+              user: { id: 'u-inc', name: payload.name, email: payload.email, role: 'incoming_student' },
+            },
+          },
+        };
+      }
+      return { data: { success: true } };
+    });
+
+    renderWithProviders(<RegisterPage />, '/register');
+
+    fireEvent.click(screen.getByRole('button', { name: /Incoming Student/i }));
+
+    fireEvent.change(screen.getByPlaceholderText('Aarav Sharma'), {
+      target: { value: 'Rohan Aspirant' },
+    });
+    fireEvent.change(screen.getByPlaceholderText('you@college.edu'), {
+      target: { value: 'rohan@example.com' },
+    });
+    fireEvent.change(screen.getByPlaceholderText('At least 8 characters'), {
+      target: { value: 'StrongPass123!' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Create ASCENDRA Account/i }));
+
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith(
+        '/auth/register',
+        expect.objectContaining({
+          name: 'Rohan Aspirant',
+          role: 'incoming_student',
+          collegeId: '',
+        })
+      );
+    });
+  });
+
   it('shows retry UI when colleges fail to load and recovers on retry', async () => {
     let attempts = 0;
     vi.spyOn(api, 'get').mockImplementation(async (url) => {
       if (url === '/auth/colleges') {
         attempts += 1;
-        if (attempts <= 4) {
-          throw new Error('Network Error');
-        }
+        if (attempts <= 4) throw new Error('Network Error');
         return {
           data: {
             success: true,
-            data: [{ id: 'col-1', name: 'IIT Madras', code: 'IITM' }],
+            data: [{ id: 'col-1', name: 'IIT Madras', code: 'IITM', city: 'Chennai', state: 'Tamil Nadu' }],
           },
         };
       }
@@ -127,23 +184,22 @@ describe('ASCENDRA Auth Pages (Register & Login)', () => {
 
     await waitFor(
       () => {
-        expect(screen.getByText(/Could not load colleges from the server/i)).toBeInTheDocument();
+        expect(screen.getByText(/Could not load approved colleges/i)).toBeInTheDocument();
       },
       { timeout: 6000 }
     );
 
     fireEvent.click(screen.getByRole('button', { name: /Retry/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Search your university or college/i }));
 
     await waitFor(() => {
-      expect(screen.getByRole('option', { name: 'IIT Madras (IITM)' })).toBeInTheDocument();
+      expect(screen.getByText('IIT Madras')).toBeInTheDocument();
     });
   }, 10000);
 
   it('submits credentials on LoginPage cleanly', async () => {
     const postSpy = vi.spyOn(api, 'post').mockImplementation(async (url, payload) => {
-      if (url === '/auth/refresh') {
-        throw new Error('No session');
-      }
+      if (url === '/auth/refresh') throw new Error('No session');
       if (url === '/auth/login') {
         return {
           data: {

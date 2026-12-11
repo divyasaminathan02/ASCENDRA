@@ -1,135 +1,113 @@
-import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import { motion } from 'framer-motion';
 import {
   ArrowRight,
+  Award,
   BookOpen,
-  Briefcase,
+  Building2,
   CheckCircle2,
-  ChevronDown,
+  Compass,
   FileText,
   Gauge,
+  GraduationCap,
+  MapPin,
+  Menu,
   MessageSquareText,
   Mic,
   Moon,
+  Search,
   Sparkles,
   Sun,
+  Users,
+  Video,
+  X,
 } from 'lucide-react';
+import { api } from '@/api/client';
 import { useTheme } from '@/context/ThemeContext';
 import { useAuth } from '@/context/AuthContext';
 import { AscendraLogo } from '@/components/brand/AscendraLogo';
-import { Badge, Button, Card, CardContent, Stepper } from '@/components/ui';
-import Aurora from '@/components/reactbits/Aurora';
-import BlurText from '@/components/reactbits/BlurText';
-import GradientText from '@/components/reactbits/GradientText';
-import SpotlightCard from '@/components/reactbits/SpotlightCard';
+import { CompanyLogo } from '@/components/brand/CompanyLogo';
+import { Badge, Button, Modal } from '@/components/ui';
 import CountUp from '@/components/reactbits/CountUp';
-
-const FEATURES = [
-  {
-    icon: MessageSquareText,
-    title: 'Placement Insights',
-    description:
-      'Browse verified alumni round breakdowns, real interview questions, and campus-specific prep tips before you step in.',
-    accent: 'text-indigo-600 dark:text-indigo-400',
-  },
-  {
-    icon: FileText,
-    title: 'AI Resume Analysis',
-    description:
-      'Upload your PDF resume for instant ATS checks, keyword gap detection, and friendly bullet-point suggestions.',
-    accent: 'text-violet-600 dark:text-violet-400',
-  },
-  {
-    icon: Gauge,
-    title: 'Readiness Score',
-    description:
-      'See where you stand across DSA, core CS, resume impact, and practice tasks in one clear, motivating score.',
-    accent: 'text-amber-600 dark:text-amber-400',
-  },
-  {
-    icon: Mic,
-    title: 'Live Mock Interview',
-    description:
-      'Rehearse technical, system design, and HR conversations at your own pace with structured feedback.',
-    accent: 'text-indigo-600 dark:text-indigo-400',
-  },
-  {
-    icon: Briefcase,
-    title: 'Placement Tracker',
-    description:
-      'Keep every campus drive, eligibility check, deadline, and round status organized so nothing slips through.',
-    accent: 'text-emerald-600 dark:text-emerald-400',
-  },
-  {
-    icon: BookOpen,
-    title: 'Guided Study Plan',
-    description:
-      'Turn overwhelming placement prep into calm weekly milestones and bite-sized daily tasks.',
-    accent: 'text-violet-600 dark:text-violet-400',
-  },
-];
-
-const HOW_IT_WORKS_STEPS = [
-  {
-    title: 'Join your college',
-    description: 'Sign up with your campus workspace so drives and stories match your college.',
-  },
-  {
-    title: 'Baseline your readiness',
-    description: 'Upload your resume PDF and add target roles to get clear focus areas.',
-  },
-  {
-    title: 'Practice with purpose',
-    description: 'Work through daily tasks, verified alumni stories, and mock interviews.',
-  },
-  {
-    title: 'Track & land offers',
-    description: 'Apply to open drives and stay calm through every shortlist and final round.',
-  },
-];
-
-const FAQS = [
-  {
-    q: 'Is ASCENDRA built for specific colleges?',
-    a: 'Yes. Every student, alumni, and placement officer belongs to a college workspace so drives, eligibility rules, and interview stories stay relevant to your campus.',
-  },
-  {
-    q: 'How does the AI Resume Analysis work?',
-    a: 'Upload a PDF resume in your workspace. ASCENDRA extracts the text, checks role-relevant keywords, and gives you actionable feedback on impact metrics and formatting.',
-  },
-  {
-    q: 'Can alumni contribute after graduating?',
-    a: 'Yes! Alumni accounts can publish verified interview experience posts to guide juniors preparing for upcoming campus drives.',
-  },
-  {
-    q: 'Are the stats on this demo real?',
-    a: 'All demo numbers and sample profiles in the seeded preview are clearly marked SAMPLE so you can test every feature safely before onboarding your college.',
-  },
-];
 
 export function LandingPage() {
   const { resolvedTheme, toggleTheme } = useTheme();
   const { isAuthenticated } = useAuth();
-  const [openFaq, setOpenFaq] = useState(0);
+  const navigate = useNavigate();
+
+  const [scrolled, setScrolled] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [heroSearch, setHeroSearch] = useState('');
+  const [legalModal, setLegalModal] = useState(null);
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 40);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  const { data: summary } = useQuery({
+    queryKey: ['landing-summary'],
+    queryFn: async () => {
+      const { data } = await api.get('/colleges/landing/summary');
+      return data.data;
+    },
+    staleTime: 60_000,
+  });
+
+  const stats = summary?.stats || {
+    collegesCount: 0,
+    companiesCount: 0,
+    verifiedRecordsCount: 0,
+    approvedExperiencesCount: 0,
+    membersCount: 0,
+  };
+  const featuredColleges = summary?.featuredColleges || [];
+  const featuredCompanies = summary?.featuredCompanies || [];
+  const featuredExperiences = summary?.featuredExperiences || [];
+
+  const handleHeroSearch = (e) => {
+    e.preventDefault();
+    const q = heroSearch.trim();
+    navigate(q ? `/colleges?search=${encodeURIComponent(q)}` : '/colleges');
+  };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-      {/* Navbar */}
-      <header className="sticky top-0 z-40 glass-surface border-b border-slate-200/70 dark:border-slate-800/80">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+    <div className="min-h-screen flex flex-col bg-[#171613] text-[#E9E1D3] selection:bg-[#D5C4A1] selection:text-[#171613]">
+      {/* Editorial Navigation Bar */}
+      <header
+        className={`fixed top-0 inset-x-0 z-50 transition-all duration-300 ${
+          scrolled
+            ? 'bg-[#171613]/95 backdrop-blur-md border-b border-[#D5C4A1]/20 shadow-lg shadow-black/40'
+            : 'bg-gradient-to-b from-[#171613]/85 via-[#171613]/45 to-transparent'
+        }`}
+      >
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between gap-4">
           <Link to="/" aria-label="ASCENDRA Home">
-            <AscendraLogo size="md" showTagline />
+            <AscendraLogo size="md" showTagline lightText />
           </Link>
 
-          <nav aria-label="Landing navigation" className="hidden md:flex items-center gap-6 text-sm font-semibold text-slate-600 dark:text-slate-300">
-            <a href="#features" className="hover:text-indigo-600 dark:hover:text-indigo-400">
-              Features
+          <nav
+            aria-label="Primary site navigation"
+            className="hidden lg:flex items-center gap-7 text-xs font-semibold uppercase tracking-[0.12em] text-[#E9E1D3]/85"
+          >
+            <Link to="/colleges" className="hover:text-[#D5C4A1] transition-colors">
+              Discover Colleges
+            </Link>
+            <a href="#companies" className="hover:text-[#D5C4A1] transition-colors">
+              Companies
             </a>
-            <a href="#how-it-works" className="hover:text-indigo-600 dark:hover:text-indigo-400">
-              How it works
-            </a>
-            <a href="#faq" className="hover:text-indigo-600 dark:hover:text-indigo-400">
-              FAQ
+            <Link to="/community" className="hover:text-[#D5C4A1] transition-colors">
+              Community
+            </Link>
+            <Link to="/experiences" className="hover:text-[#D5C4A1] transition-colors">
+              Alumni Experiences
+            </Link>
+            <a href="#about" className="hover:text-[#D5C4A1] transition-colors">
+              About
             </a>
           </nav>
 
@@ -137,225 +115,695 @@ export function LandingPage() {
             <button
               type="button"
               onClick={() => toggleTheme(false)}
-              aria-label={`Switch to ${resolvedTheme === 'dark' ? 'light' : 'dark'} mode`}
-              className="rounded-xl p-2 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+              aria-label={`Switch to ${resolvedTheme === 'dark' ? 'light' : 'dark'} workspace theme`}
+              className="hidden sm:inline-flex rounded-xl p-2 text-[#D5C4A1] hover:bg-[#302B25]/80 transition-colors"
             >
-              {resolvedTheme === 'dark' ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
+              {resolvedTheme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
+
             {isAuthenticated ? (
               <Link to="/dashboard">
-                <Button size="sm">Open Workspace</Button>
+                <Button size="sm" variant="amber">
+                  Open Workspace <ArrowRight className="h-3.5 w-3.5" />
+                </Button>
               </Link>
             ) : (
-              <>
+              <div className="hidden sm:flex items-center gap-2.5">
                 <Link to="/login">
-                  <Button variant="ghost" size="sm">
-                    Sign in
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="text-[#E9E1D3] hover:text-[#D5C4A1] hover:bg-[#302B25]/70"
+                  >
+                    Login
                   </Button>
                 </Link>
                 <Link to="/register">
-                  <Button size="sm">Get Started</Button>
+                  <Button size="sm" variant="amber">
+                    Join ASCENDRA
+                  </Button>
                 </Link>
-              </>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen((v) => !v)}
+              aria-label="Toggle mobile navigation"
+              className="lg:hidden rounded-xl p-2 text-[#E9E1D3] hover:bg-[#302B25]"
+            >
+              {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+            </button>
+          </div>
+        </div>
+
+        {mobileMenuOpen && (
+          <div className="lg:hidden bg-[#171613]/98 border-b border-[#D5C4A1]/20 px-5 py-5 space-y-3">
+            <div className="grid gap-2 text-sm font-medium text-[#E9E1D3]">
+              <Link to="/colleges" className="py-2 hover:text-[#D5C4A1]">
+                Discover Colleges
+              </Link>
+              <a
+                href="#companies"
+                onClick={() => setMobileMenuOpen(false)}
+                className="py-2 hover:text-[#D5C4A1]"
+              >
+                Companies
+              </a>
+              <Link to="/community" className="py-2 hover:text-[#D5C4A1]">
+                Community
+              </Link>
+              <Link to="/experiences" className="py-2 hover:text-[#D5C4A1]">
+                Alumni Experiences
+              </Link>
+              <a
+                href="#about"
+                onClick={() => setMobileMenuOpen(false)}
+                className="py-2 hover:text-[#D5C4A1]"
+              >
+                About
+              </a>
+            </div>
+            {!isAuthenticated && (
+              <div className="pt-2 flex gap-2">
+                <Link to="/login" className="flex-1">
+                  <Button variant="outline" className="w-full text-[#E9E1D3] border-[#D5C4A1]/40">
+                    Login
+                  </Button>
+                </Link>
+                <Link to="/register" className="flex-1">
+                  <Button variant="amber" className="w-full">
+                    Join ASCENDRA
+                  </Button>
+                </Link>
+              </div>
             )}
           </div>
-        </div>
+        )}
       </header>
 
-      <main className="flex-1">
-        {/* Hero Section with React Bits Aurora, BlurText, GradientText & CountUp */}
-        <section className="relative overflow-hidden py-20 sm:py-28">
-          <div className="pointer-events-none absolute inset-0 opacity-45 dark:opacity-65">
-            <Aurora
-              colorStops={['#4f46e5', '#7c3aed', '#f59e0b']}
-              blend={0.55}
-              amplitude={0.9}
-              speed={0.6}
-              lightMode={resolvedTheme === 'light'}
-            />
+      {/* FULL-SCREEN CINEMATIC HERO */}
+      <section className="relative min-h-screen flex items-end lg:items-center pt-28 pb-20 overflow-hidden">
+        <img
+          src="/images/hero-campus.jpg"
+          alt="Modern university architectural campus at golden hour"
+          className="absolute inset-0 h-full w-full object-cover object-center scale-[1.03]"
+        />
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 bg-gradient-to-t from-[#171613] via-[#171613]/72 to-[#171613]/45"
+        />
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 bg-gradient-to-r from-[#171613]/92 via-[#171613]/55 to-transparent"
+        />
+        <div aria-hidden="true" className="absolute inset-0 editorial-grain opacity-60" />
+
+        <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full">
+          <motion.div
+            initial={{ opacity: 0, y: 24 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.75, ease: 'easeOut' }}
+            className="max-w-3xl space-y-7"
+          >
+            <div className="inline-flex items-center gap-2.5 rounded-full border border-[#D5C4A1]/35 bg-[#211D19]/75 backdrop-blur-md px-4 py-1.5 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#D5C4A1]">
+              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>ASCENDRA • University Discovery & Placement Intelligence</span>
+            </div>
+
+            <h1 className="font-editorial text-4xl sm:text-6xl lg:text-[4.25rem] font-semibold tracking-tight leading-[1.05] text-[#E9E1D3]">
+              Your Journey.{' '}
+              <span className="italic font-normal text-[#D5C4A1]">Your Ambition.</span>{' '}
+              Your Ascent.
+            </h1>
+
+            <p className="text-base sm:text-xl text-[#E9E1D3]/85 leading-relaxed max-w-2xl font-normal">
+              Discover universities. Connect with students and alumni. Explore real placement
+              opportunities. Prepare for your future with intelligent AI-powered guidance.
+            </p>
+
+            <div className="flex flex-wrap items-center gap-3.5 pt-1">
+              <Link to="/colleges">
+                <Button size="lg" variant="amber" className="shadow-xl shadow-black/40">
+                  Explore ASCENDRA
+                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                </Button>
+              </Link>
+              <Link to="/register">
+                <Button
+                  size="lg"
+                  variant="outline"
+                  className="border-[#D5C4A1]/50 text-[#E9E1D3] bg-[#211D19]/50 backdrop-blur-sm hover:bg-[#302B25]"
+                >
+                  Join the Community
+                </Button>
+              </Link>
+            </div>
+
+            {/* Integrated Hero Discovery Search */}
+            <form
+              onSubmit={handleHeroSearch}
+              className="max-w-xl flex items-center gap-2 rounded-2xl border border-[#D5C4A1]/25 bg-[#211D19]/85 backdrop-blur-md p-1.5 shadow-2xl"
+            >
+              <Search className="h-4 w-4 text-[#D5C4A1] ml-3 shrink-0" aria-hidden="true" />
+              <input
+                type="search"
+                value={heroSearch}
+                onChange={(e) => setHeroSearch(e.target.value)}
+                placeholder="Search universities by name, degree, or city (e.g., IIT, Chennai, B.Tech)..."
+                aria-label="Search universities"
+                className="w-full bg-transparent text-sm text-[#E9E1D3] placeholder:text-[#9B8D7A] px-2 py-2.5 focus:outline-none"
+              />
+              <Button type="submit" size="sm" variant="amber">
+                Search
+              </Button>
+            </form>
+          </motion.div>
+        </div>
+      </section>
+
+      {/* GENUINE PLATFORM COUNTS STRIP */}
+      <section className="border-y border-[#D5C4A1]/15 bg-[#211D19] py-8">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-2 lg:grid-cols-4 gap-6">
+          <div className="space-y-1 border-l border-[#D5C4A1]/30 pl-4">
+            <p className="text-[11px] uppercase tracking-[0.16em] text-[#82715D] font-semibold">
+              Universities Indexed
+            </p>
+            <p className="text-3xl font-extrabold text-[#D5C4A1]">
+              <CountUp to={stats.collegesCount} />
+            </p>
+            <p className="text-xs text-[#A99B87]">Verified institutions in directory</p>
           </div>
-
-          <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
-            <div className="inline-flex items-center gap-2 rounded-full border border-indigo-200 dark:border-indigo-500/30 bg-white/80 dark:bg-slate-900/80 px-4 py-1.5 text-xs font-bold text-indigo-700 dark:text-indigo-300 shadow-sm backdrop-blur-md mb-6">
-              <Sparkles className="h-3.5 w-3.5 text-amber-500" aria-hidden="true" />
-              <span>AI-Powered Campus Placement Prep</span>
-            </div>
-
-            <div className="max-w-4xl mx-auto space-y-5">
-              <h1 className="text-4xl sm:text-6xl font-extrabold tracking-tight leading-[1.08]">
-                <BlurText
-                  text="Walk into every placement round calm and confident."
-                  delay={60}
-                  animateBy="words"
-                  direction="bottom"
-                  className="justify-center"
-                />
-                <span className="block mt-3">
-                  <GradientText
-                    colors={['#4f46e5', '#7c3aed', '#f59e0b', '#4f46e5']}
-                    animationSpeed={6}
-                    className="font-extrabold"
-                  >
-                    Rise ready.
-                  </GradientText>
-                </span>
-              </h1>
-
-              <p className="max-w-2xl mx-auto text-base sm:text-lg text-slate-600 dark:text-slate-300 leading-relaxed">
-                ASCENDRA brings your resume feedback, verified alumni interview stories, live mock
-                interviews, and campus drive tracker together in one clear student workspace.
-              </p>
-
-              <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
-                <Link to={isAuthenticated ? '/dashboard' : '/register'}>
-                  <Button size="lg">
-                    {isAuthenticated ? 'Go to Dashboard' : 'Start Preparing Free'}
-                    <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                  </Button>
-                </Link>
-                <Link to="/login">
-                  <Button size="lg" variant="outline">
-                    Explore Sample Demo
-                  </Button>
-                </Link>
-              </div>
-            </div>
-
-            {/* CountUp Demo Stats (clearly labelled SAMPLE benchmarks) */}
-            <div className="mt-14 max-w-4xl mx-auto">
-              <div className="flex justify-center mb-3">
-                <Badge variant="amber">SAMPLE BENCHMARK METRICS</Badge>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                {[
-                  { label: 'Sample Resume Score Lift', value: 28, suffix: '%' },
-                  { label: 'Sample Practice Prompts', value: 240, suffix: '+' },
-                  { label: 'Sample Readiness Target', value: 85, suffix: '/100' },
-                ].map((stat) => (
-                  <Card key={stat.label} glass>
-                    <CardContent className="p-5 text-center">
-                      <div className="text-3xl font-extrabold text-indigo-600 dark:text-indigo-400">
-                        <CountUp to={stat.value} duration={1.6} suffix={stat.suffix} />
-                      </div>
-                      <p className="text-xs font-semibold text-slate-600 dark:text-slate-300 mt-1">
-                        {stat.label}
-                      </p>
-                    </CardContent>
-                  </Card>
-                ))}
-              </div>
-            </div>
+          <div className="space-y-1 border-l border-[#D5C4A1]/30 pl-4">
+            <p className="text-[11px] uppercase tracking-[0.16em] text-[#82715D] font-semibold">
+              Global & Indian Employers
+            </p>
+            <p className="text-3xl font-extrabold text-[#E9E1D3]">
+              <CountUp to={stats.companiesCount} />
+            </p>
+            <p className="text-xs text-[#A99B87]">Companies tracked across 12 sectors</p>
           </div>
-        </section>
-
-        {/* Features Grid with React Bits SpotlightCard */}
-        <section id="features" className="py-20 border-t border-slate-200/70 dark:border-slate-800/80">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-12">
-            <div className="max-w-2xl space-y-3">
-              <Badge variant="primary">Everything in one workspace</Badge>
-              <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight">
-                Built for how students actually prepare
-              </h2>
-              <p className="text-slate-600 dark:text-slate-400">
-                No scattered spreadsheets or confusing jargon—just friendly tools that show what to do next.
-              </p>
-            </div>
-
-            <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {FEATURES.map((feature) => {
-                const Icon = feature.icon;
-                return (
-                  <SpotlightCard
-                    key={feature.title}
-                    theme={resolvedTheme}
-                    spotlightColor={resolvedTheme === 'dark' ? '#6366f1' : '#4f46e5'}
-                    className="rounded-2xl p-6"
-                  >
-                    <div className="space-y-3">
-                      <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-indigo-50 dark:bg-indigo-500/15">
-                        <Icon className={`h-5 w-5 ${feature.accent}`} aria-hidden="true" />
-                      </div>
-                      <h3 className="text-lg font-bold">{feature.title}</h3>
-                      <p className="text-sm leading-relaxed text-slate-600 dark:text-slate-400">
-                        {feature.description}
-                      </p>
-                    </div>
-                  </SpotlightCard>
-                );
-              })}
-            </div>
+          <div className="space-y-1 border-l border-[#D5C4A1]/30 pl-4">
+            <p className="text-[11px] uppercase tracking-[0.16em] text-[#82715D] font-semibold">
+              Verified Hiring Records
+            </p>
+            <p className="text-3xl font-extrabold text-[#D5C4A1]">
+              <CountUp to={stats.verifiedRecordsCount} />
+            </p>
+            <p className="text-xs text-[#A99B87]">College-wise published records</p>
           </div>
-        </section>
-
-        {/* How It Works */}
-        <section
-          id="how-it-works"
-          className="py-20 bg-slate-100/70 dark:bg-slate-900/40 border-y border-slate-200/70 dark:border-slate-800/80"
-        >
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
-            <div className="max-w-2xl space-y-3">
-              <Badge variant="amber">Simple 4-step flow</Badge>
-              <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight">
-                From first resume draft to offer day
-              </h2>
-            </div>
-            <Stepper steps={HOW_IT_WORKS_STEPS} currentStep={1} />
-          </div>
-        </section>
-
-        {/* FAQ */}
-        <section id="faq" className="py-20">
-          <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
-            <div className="text-center space-y-2">
-              <h2 className="text-3xl font-extrabold tracking-tight">Frequently asked questions</h2>
-              <p className="text-sm text-slate-600 dark:text-slate-400">
-                Clear answers for students, alumni, and campus placement officers.
-              </p>
-            </div>
-
-            <div className="space-y-3">
-              {FAQS.map((item, idx) => {
-                const isOpen = openFaq === idx;
-                return (
-                  <Card key={item.q}>
-                    <button
-                      type="button"
-                      aria-expanded={isOpen}
-                      onClick={() => setOpenFaq(isOpen ? -1 : idx)}
-                      className="w-full px-6 py-4 flex items-center justify-between gap-4 text-left font-bold text-sm sm:text-base"
-                    >
-                      <span>{item.q}</span>
-                      <ChevronDown
-                        className={`h-4 w-4 shrink-0 transition-transform ${isOpen ? 'rotate-180' : ''}`}
-                        aria-hidden="true"
-                      />
-                    </button>
-                    {isOpen && (
-                      <div className="px-6 pb-5 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                        {item.a}
-                      </div>
-                    )}
-                  </Card>
-                );
-              })}
-            </div>
-          </div>
-        </section>
-      </main>
-
-      {/* Footer */}
-      <footer className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 py-10">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-4">
-          <AscendraLogo size="sm" showTagline />
-          <div className="flex items-center gap-4 text-xs text-slate-500 dark:text-slate-400">
-            <span className="inline-flex items-center gap-1">
-              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" aria-hidden="true" />
-              Multi-college ready
-            </span>
-            <span>&copy; {new Date().getFullYear()} ASCENDRA. Rise ready.</span>
+          <div className="space-y-1 border-l border-[#D5C4A1]/30 pl-4">
+            <p className="text-[11px] uppercase tracking-[0.16em] text-[#82715D] font-semibold">
+              Alumni Interview Stories
+            </p>
+            <p className="text-3xl font-extrabold text-[#E9E1D3]">
+              <CountUp to={stats.approvedExperiencesCount} />
+            </p>
+            <p className="text-xs text-[#A99B87]">Approved real round breakdowns</p>
           </div>
         </div>
+      </section>
+
+      {/* SECTION A — EDITORIAL COLLEGE DISCOVERY */}
+      <section id="college-discovery" className="py-24 bg-[#171613] editorial-grain">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-14">
+          <div className="grid lg:grid-cols-12 gap-10 items-center">
+            <div className="lg:col-span-6 space-y-5">
+              <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#D5C4A1]">
+                01 / College Discovery
+              </p>
+              <h2 className="font-editorial text-3xl sm:text-5xl font-semibold text-[#E9E1D3] leading-tight">
+                Compare Universities by Verified Placement Reality
+              </h2>
+              <p className="text-base text-[#C8BCA8] leading-relaxed">
+                Incoming students explore degrees, academic departments, historical placement
+                statistics, and verified recruiting companies side by side — with unavailable figures
+                honestly marked instead of estimated.
+              </p>
+              <div className="flex flex-wrap gap-3 pt-2">
+                <Link to="/colleges">
+                  <Button variant="amber">
+                    Explore College Directory <Compass className="h-4 w-4" />
+                  </Button>
+                </Link>
+                <Link to="/colleges/compare">
+                  <Button variant="outline" className="text-[#E9E1D3]">
+                    Compare Institutions
+                  </Button>
+                </Link>
+              </div>
+            </div>
+
+            <div className="lg:col-span-6 relative">
+              <div className="relative rounded-3xl overflow-hidden border border-[#D5C4A1]/20 shadow-2xl">
+                <img
+                  src="/images/campus-library.jpg"
+                  alt="Contemporary university academic atrium"
+                  loading="lazy"
+                  className="w-full h-80 sm:h-96 object-cover"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-[#171613] via-transparent to-transparent" />
+                <div className="absolute bottom-5 left-5 right-5 flex items-center justify-between gap-4 rounded-2xl bg-[#211D19]/90 backdrop-blur-md border border-[#D5C4A1]/25 px-5 py-3.5">
+                  <div>
+                    <p className="text-[11px] uppercase tracking-widest text-[#D5C4A1]">
+                      For Incoming & Current Students
+                    </p>
+                    <p className="text-sm font-semibold text-[#E9E1D3]">
+                      Shortlist colleges • View real recruiters • Connect with alumni
+                    </p>
+                  </div>
+                  <GraduationCap className="h-6 w-6 text-[#D5C4A1] shrink-0" />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {featuredColleges.length > 0 && (
+            <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
+              {featuredColleges.map((col) => (
+                <Link
+                  key={col.id}
+                  to={`/colleges/${col.id}`}
+                  className="group rounded-2xl border border-[#D5C4A1]/18 bg-[#211D19] hover:border-[#D5C4A1]/50 transition-all overflow-hidden flex flex-col justify-between p-6 space-y-5"
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <Badge variant="amber">{col.collegeType || col.code}</Badge>
+                      <span className="text-xs font-semibold text-[#D5C4A1]">{col.code}</span>
+                    </div>
+                    <h3 className="font-editorial text-xl font-semibold text-[#E9E1D3] group-hover:text-[#D5C4A1] transition-colors">
+                      {col.name}
+                    </h3>
+                    <p className="text-xs text-[#A99B87] flex items-center gap-1.5">
+                      <MapPin className="h-3.5 w-3.5 text-[#D5C4A1]" />
+                      {col.location || 'India'}
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 pt-4 border-t border-[#D5C4A1]/12 text-xs">
+                    <div>
+                      <p className="text-[#82715D]">Recruiters</p>
+                      <p className="font-bold text-[#E9E1D3] mt-0.5">
+                        {col.recruitingCompaniesCount || 0}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[#82715D]">Avg Package</p>
+                      <p className="font-bold text-[#D5C4A1] mt-0.5">
+                        {col.latestPlacementStat?.averagePackageLpa != null
+                          ? `${col.latestPlacementStat.averagePackageLpa} LPA`
+                          : 'Not Available'}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[#82715D]">Stories</p>
+                      <p className="font-bold text-[#E9E1D3] mt-0.5">
+                        {col.alumniExperiencesCount || 0}
+                      </p>
+                    </div>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
+
+      <div className="editorial-divider" />
+
+      {/* SECTION B — COMPANY INTELLIGENCE */}
+      <section id="companies" className="py-24 bg-[#211D19]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
+          <div className="flex flex-wrap items-end justify-between gap-6">
+            <div className="max-w-2xl space-y-3">
+              <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#D5C4A1]">
+                02 / Company Intelligence
+              </p>
+              <h2 className="font-editorial text-3xl sm:text-5xl font-semibold text-[#E9E1D3]">
+                Official Employer Hiring Records Across Campuses
+              </h2>
+              <p className="text-sm sm:text-base text-[#C8BCA8]">
+                Every company record pairs official brand identity with college-wise selection
+                counts, documented recruitment rounds, job roles, and verified package data.
+              </p>
+            </div>
+            <Link to={isAuthenticated ? '/companies' : '/register'}>
+              <Button variant="amber">
+                View All Employers <Building2 className="h-4 w-4" />
+              </Button>
+            </Link>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
+            {featuredCompanies.slice(0, 12).map((company) => (
+              <Link
+                key={company.id}
+                to={isAuthenticated ? `/companies/${company.id}` : '/register'}
+                className="group rounded-2xl border border-[#D5C4A1]/15 bg-[#171613] hover:border-[#D5C4A1]/45 p-4 flex flex-col items-center text-center gap-3 transition-all"
+              >
+                <div className="h-12 w-12 rounded-xl bg-white p-1.5 flex items-center justify-center shadow-sm">
+                  <CompanyLogo company={company} size={36} />
+                </div>
+                <div className="min-w-0 w-full">
+                  <p className="text-xs font-bold text-[#E9E1D3] truncate group-hover:text-[#D5C4A1]">
+                    {company.name}
+                  </p>
+                  <p className="text-[11px] text-[#82715D] truncate mt-0.5">{company.category}</p>
+                </div>
+              </Link>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <div className="editorial-divider" />
+
+      {/* SECTION C — ALUMNI EXPERIENCES */}
+      <section className="py-24 bg-[#171613]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid lg:grid-cols-12 gap-10 items-start">
+          <div className="lg:col-span-5 space-y-6">
+            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#D5C4A1]">
+              03 / Alumni Network & Interview Vault
+            </p>
+            <h2 className="font-editorial text-3xl sm:text-5xl font-semibold text-[#E9E1D3] leading-tight">
+              Learn Directly From Graduates Who Cleared the Rounds
+            </h2>
+            <p className="text-base text-[#C8BCA8] leading-relaxed">
+              Alumni share authentic round sequences, coding problems, aptitude sections, HR prompts,
+              and preparation notes — clearly separating community submissions from college-verified
+              experiences.
+            </p>
+            <div className="rounded-2xl overflow-hidden border border-[#D5C4A1]/20">
+              <img
+                src="/images/mentorship-lounge.jpg"
+                alt="Alumni mentor guiding a college student"
+                loading="lazy"
+                className="w-full h-64 object-cover"
+              />
+            </div>
+            <Link to="/experiences" className="inline-block">
+              <Button variant="outline" className="text-[#E9E1D3]">
+                Browse Alumni Experiences <ArrowRight className="h-4 w-4" />
+              </Button>
+            </Link>
+          </div>
+
+          <div className="lg:col-span-7 grid sm:grid-cols-2 gap-5">
+            {featuredExperiences.map((exp) => (
+              <div
+                key={exp.id}
+                className="rounded-2xl border border-[#D5C4A1]/18 bg-[#211D19] p-6 flex flex-col justify-between space-y-4"
+              >
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <Badge variant={exp.isVerifiedAlumni ? 'success' : 'primary'}>
+                      {exp.isVerifiedAlumni ? (
+                        <>
+                          <CheckCircle2 className="h-3 w-3" /> Verified Alumni
+                        </>
+                      ) : (
+                        'Community Experience'
+                      )}
+                    </Badge>
+                    <span className="text-xs text-[#82715D]">{exp.year}</span>
+                  </div>
+                  <div>
+                    <h3 className="font-editorial text-xl font-semibold text-[#E9E1D3]">
+                      {exp.companyName}
+                    </h3>
+                    <p className="text-xs text-[#D5C4A1] font-semibold mt-0.5">{exp.role}</p>
+                  </div>
+                  <p className="text-sm text-[#C8BCA8] line-clamp-3 leading-relaxed">
+                    {exp.tips || 'Full round-by-round technical and HR notes shared on ASCENDRA.'}
+                  </p>
+                </div>
+
+                <div className="pt-4 border-t border-[#D5C4A1]/12 flex items-center justify-between gap-2 text-xs text-[#A99B87]">
+                  <div>
+                    <p className="font-semibold text-[#E9E1D3]">{exp.authorName}</p>
+                    <p className="text-[11px] text-[#82715D]">
+                      {exp.collegeCode || exp.collegeName || 'Campus Member'}
+                      {exp.authorCompany ? ` • ${exp.authorCompany}` : ''}
+                    </p>
+                  </div>
+                  <Link
+                    to="/experiences"
+                    className="text-[#D5C4A1] font-semibold hover:underline inline-flex items-center gap-1"
+                  >
+                    Read <ArrowRight className="h-3 w-3" />
+                  </Link>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <div className="editorial-divider" />
+
+      {/* SECTION D — AI-POWERED PREPARATION */}
+      <section className="py-24 bg-[#211D19]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid lg:grid-cols-12 gap-12 items-center">
+          <div className="lg:col-span-6 space-y-6">
+            <div className="rounded-3xl overflow-hidden border border-[#D5C4A1]/20 shadow-2xl">
+              <img
+                src="/images/interview-prep.jpg"
+                alt="Student preparing with AI placement intelligence tools"
+                loading="lazy"
+                className="w-full h-80 object-cover"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-4">
+              <div className="rounded-2xl border border-[#D5C4A1]/18 bg-[#171613] p-5 space-y-2">
+                <FileText className="h-5 w-5 text-[#D5C4A1]" />
+                <p className="text-sm font-bold text-[#E9E1D3]">AI Resume Analyzer</p>
+                <p className="text-xs text-[#A99B87]">
+                  ATS keyword scoring, bullet-point rewrites, and zero fabricated claims.
+                </p>
+              </div>
+              <div className="rounded-2xl border border-[#D5C4A1]/18 bg-[#171613] p-5 space-y-2">
+                <Video className="h-5 w-5 text-[#D5C4A1]" />
+                <p className="text-sm font-bold text-[#E9E1D3]">Live Interview Room</p>
+                <p className="text-xs text-[#A99B87]">
+                  Voice AI interviewer, RAG company prompts, screen sharing & MediaPipe feedback.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="lg:col-span-6 space-y-6">
+            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#D5C4A1]">
+              04 / AI Preparation Suite
+            </p>
+            <h2 className="font-editorial text-3xl sm:text-5xl font-semibold text-[#E9E1D3] leading-tight">
+              Explainable Readiness, Personalized Roadmaps & Adaptive Practice
+            </h2>
+            <p className="text-base text-[#C8BCA8] leading-relaxed">
+              Current college students unify skill assessments, resume analysis, text & voice mock
+              interviews, English proficiency diagnostics, and daily study tasks inside one calm
+              editorial workspace.
+            </p>
+            <div className="space-y-3 text-sm text-[#E9E1D3]/90">
+              <div className="flex items-start gap-3">
+                <Gauge className="h-5 w-5 text-[#D5C4A1] shrink-0 mt-0.5" />
+                <span>
+                  <strong className="text-[#D5C4A1]">Placement Readiness Engine:</strong> Separates
+                  claimed resume skills from demonstrated assessment performance.
+                </span>
+              </div>
+              <div className="flex items-start gap-3">
+                <Mic className="h-5 w-5 text-[#D5C4A1] shrink-0 mt-0.5" />
+                <span>
+                  <strong className="text-[#D5C4A1]">RAG Mock Interviews:</strong> Grounded in real
+                  company questions and approved campus interview records.
+                </span>
+              </div>
+              <div className="flex items-start gap-3">
+                <BookOpen className="h-5 w-5 text-[#D5C4A1] shrink-0 mt-0.5" />
+                <span>
+                  <strong className="text-[#D5C4A1]">College Assessments & DSA Planner:</strong>{' '}
+                  College-specific scheduled mock tests plus personalized weak-topic study plans.
+                </span>
+              </div>
+            </div>
+            <Link to={isAuthenticated ? '/ai/readiness' : '/register'} className="inline-block">
+              <Button size="lg" variant="amber">
+                Enter Preparation Suite <ArrowRight className="h-4 w-4" />
+              </Button>
+            </Link>
+          </div>
+        </div>
+      </section>
+
+      {/* SECTION E — STUDENT ECOSYSTEM & COMMUNITY */}
+      <section id="about" className="relative py-24 bg-[#171613] overflow-hidden">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid lg:grid-cols-12 gap-10 items-center">
+          <div className="lg:col-span-6 space-y-5">
+            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#D5C4A1]">
+              05 / One Student Ecosystem
+            </p>
+            <h2 className="font-editorial text-3xl sm:text-5xl font-semibold text-[#E9E1D3] leading-tight">
+              Built Exclusively for Incoming Students, Enrolled Students & Alumni
+            </h2>
+            <p className="text-base text-[#C8BCA8] leading-relaxed">
+              Every member enters ASCENDRA cleanly: incoming aspirants research and shortlist
+              universities, current students prepare for campus drives, and graduated alumni return
+              to mentor and share verified interview insights.
+            </p>
+            <div className="grid sm:grid-cols-3 gap-4 pt-2">
+              <div className="rounded-2xl border border-[#D5C4A1]/20 bg-[#211D19] p-4">
+                <Compass className="h-5 w-5 text-[#D5C4A1] mb-2" />
+                <p className="text-sm font-bold text-[#E9E1D3]">Incoming Students</p>
+                <p className="text-xs text-[#A99B87] mt-1">
+                  Discover colleges, compare placement records, shortlist targets.
+                </p>
+              </div>
+              <div className="rounded-2xl border border-[#D5C4A1]/20 bg-[#211D19] p-4">
+                <Award className="h-5 w-5 text-[#D5C4A1] mb-2" />
+                <p className="text-sm font-bold text-[#E9E1D3]">Current Students</p>
+                <p className="text-xs text-[#A99B87] mt-1">
+                  Practice assessments, AI interviews, readiness analytics & tracker.
+                </p>
+              </div>
+              <div className="rounded-2xl border border-[#D5C4A1]/20 bg-[#211D19] p-4">
+                <Users className="h-5 w-5 text-[#D5C4A1] mb-2" />
+                <p className="text-sm font-bold text-[#E9E1D3]">Alumni</p>
+                <p className="text-xs text-[#A99B87] mt-1">
+                  Mentor juniors, publish round breakdowns, and stay connected.
+                </p>
+              </div>
+            </div>
+            <div className="pt-2 flex flex-wrap gap-3">
+              <Link to="/community">
+                <Button variant="amber">
+                  Visit Student Community <MessageSquareText className="h-4 w-4" />
+                </Button>
+              </Link>
+              <Link to="/register">
+                <Button variant="outline" className="text-[#E9E1D3]">
+                  Create Free Account
+                </Button>
+              </Link>
+            </div>
+          </div>
+
+          <div className="lg:col-span-6 space-y-4">
+            <div className="rounded-3xl overflow-hidden border border-[#D5C4A1]/25 shadow-2xl">
+              <img
+                src="/images/students-collab.jpg"
+                alt="Students collaborating in a campus commons"
+                loading="lazy"
+                className="w-full h-80 sm:h-96 object-cover"
+              />
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* EDITORIAL FOOTER */}
+      <footer className="border-t border-[#D5C4A1]/20 bg-[#211D19] text-[#A99B87]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 grid md:grid-cols-4 gap-8">
+          <div className="md:col-span-2 space-y-3">
+            <AscendraLogo size="md" showTagline lightText />
+            <p className="text-xs max-w-md leading-relaxed text-[#A99B87]">
+              ASCENDRA — Rise ready. A unified student career networking, university discovery, and
+              AI-powered placement intelligence platform.
+            </p>
+          </div>
+          <div className="space-y-2 text-xs">
+            <p className="font-semibold uppercase tracking-widest text-[#D5C4A1]">Platform</p>
+            <div className="flex flex-col gap-1.5">
+              <Link to="/colleges" className="hover:text-[#E9E1D3]">
+                Discover Colleges
+              </Link>
+              <Link to="/companies" className="hover:text-[#E9E1D3]">
+                Company Intelligence
+              </Link>
+              <Link to="/community" className="hover:text-[#E9E1D3]">
+                Student Community
+              </Link>
+              <Link to="/experiences" className="hover:text-[#E9E1D3]">
+                Alumni Experiences
+              </Link>
+            </div>
+          </div>
+          <div className="space-y-2 text-xs">
+            <p className="font-semibold uppercase tracking-widest text-[#D5C4A1]">
+              Governance & Legal
+            </p>
+            <div className="flex flex-col gap-1.5 items-start">
+              <button
+                type="button"
+                onClick={() => setLegalModal('privacy')}
+                className="hover:text-[#E9E1D3]"
+              >
+                Privacy Policy
+              </button>
+              <button
+                type="button"
+                onClick={() => setLegalModal('terms')}
+                className="hover:text-[#E9E1D3]"
+              >
+                Terms of Service
+              </button>
+              <button
+                type="button"
+                onClick={() => setLegalModal('contact')}
+                className="hover:text-[#E9E1D3]"
+              >
+                Contact Placement Support
+              </button>
+            </div>
+          </div>
+        </div>
+        <div className="border-t border-[#D5C4A1]/12 py-5 px-4 text-center text-xs text-[#82715D]">
+          ASCENDRA — Rise ready. • Built exclusively for incoming students, enrolled students,
+          alumni, and university placement offices.
+        </div>
       </footer>
+
+      <Modal
+        open={Boolean(legalModal)}
+        onClose={() => setLegalModal(null)}
+        title={
+          legalModal === 'privacy'
+            ? 'ASCENDRA Privacy Policy'
+            : legalModal === 'terms'
+              ? 'ASCENDRA Terms of Use'
+              : 'Contact ASCENDRA'
+        }
+      >
+        <div className="space-y-3 text-sm text-[#C8BCA8] leading-relaxed">
+          {legalModal === 'privacy' && (
+            <>
+              <p>
+                Student contact details and academic GPAs remain private by default and are never
+                shared publicly. Video and webcam MediaPipe framing metrics in the Live Interview
+                Room run client-side on consent only.
+              </p>
+              <p>
+                Official college placement records are strictly isolated per campus and sourced from
+                authorized university placement teams or clearly marked community submissions.
+              </p>
+            </>
+          )}
+          {legalModal === 'terms' && (
+            <p>
+              ASCENDRA serves incoming students, enrolled college students, alumni, and college
+              administrators. Members agree to share honest academic and interview experiences and
+              respect campus moderation standards.
+            </p>
+          )}
+          {legalModal === 'contact' && (
+            <p>
+              To onboard your college placement office or verify official university recruitment
+              records, sign in with an Institutional Admin workspace or reach out via your campus
+              placement officer portal.
+            </p>
+          )}
+        </div>
+      </Modal>
     </div>
   );
 }

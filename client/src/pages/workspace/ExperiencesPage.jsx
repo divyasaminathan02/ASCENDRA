@@ -37,9 +37,11 @@ export function ExperiencesPage() {
 
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
+  const [scope, setScope] = useState('all');
   const [companyFilter, setCompanyFilter] = useState('all');
   const [roleFilter, setRoleFilter] = useState('all');
   const [yearFilter, setYearFilter] = useState('all');
+  const [topicFilter, setTopicFilter] = useState('all');
   const [verifiedOnly, setVerifiedOnly] = useState(false);
   const [bookmarkedOnly, setBookmarkedOnly] = useState(false);
 
@@ -58,6 +60,11 @@ export function ExperiencesPage() {
     difficulty: 'medium',
     roundsText: 'Online Assessment | Technical Round 1 | HR',
     questionsText: '',
+    codingProblemsText: '',
+    aptitudeQuestionsText: '',
+    hrQuestionsText: '',
+    topicsText: 'DSA, DBMS, System Design',
+    supportingDocumentUrl: '',
     tips: '',
     isAnonymous: false,
   });
@@ -67,9 +74,11 @@ export function ExperiencesPage() {
       'experiences',
       page,
       search,
+      scope,
       companyFilter,
       roleFilter,
       yearFilter,
+      topicFilter,
       verifiedOnly,
       bookmarkedOnly,
     ],
@@ -78,10 +87,12 @@ export function ExperiencesPage() {
         params: {
           page,
           limit: 6,
+          scope,
           search: search || undefined,
           company: companyFilter,
           role: roleFilter,
           year: yearFilter,
+          topic: topicFilter,
           verifiedOnly: verifiedOnly ? 'true' : undefined,
           bookmarkedOnly: bookmarkedOnly ? 'true' : undefined,
         },
@@ -190,9 +201,11 @@ export function ExperiencesPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-extrabold tracking-tight">Interview Experiences</h1>
-          <p className="text-sm text-slate-600 dark:text-slate-400">
-            Learn from peers & verified alumni at {user?.college?.name}.
+          <h1 className="font-editorial text-3xl font-semibold tracking-tight">
+            Alumni & Student Interview Vault
+          </h1>
+          <p className="text-sm text-[#5A4D3E] dark:text-[#A99B87]">
+            Browse verified alumni interview breakdowns and community-contributed placement notes.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -203,10 +216,12 @@ export function ExperiencesPage() {
               </Button>
             </Link>
           )}
-          <Button onClick={openCreateModal}>
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            Share Experience
-          </Button>
+          {user && user.role !== 'incoming_student' && (
+            <Button onClick={openCreateModal}>
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              Share Experience
+            </Button>
+          )}
         </div>
       </div>
 
@@ -261,7 +276,35 @@ export function ExperiencesPage() {
               ]}
             />
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-2 items-center">
+            {user?.collegeId && (
+              <Select
+                aria-label="Filter scope"
+                value={scope}
+                onChange={(e) => {
+                  setScope(e.target.value);
+                  setPage(1);
+                }}
+                className="w-44"
+                options={[
+                  { value: 'all', label: 'All Colleges' },
+                  { value: 'college', label: 'My College Only' },
+                ]}
+              />
+            )}
+            <Select
+              aria-label="Filter by topic"
+              value={topicFilter}
+              onChange={(e) => {
+                setTopicFilter(e.target.value);
+                setPage(1);
+              }}
+              className="w-44"
+              options={[
+                { value: 'all', label: 'All topics' },
+                ...(facets.topics || []).map((t) => ({ value: t, label: t })),
+              ]}
+            />
             <Button
               size="sm"
               variant={verifiedOnly ? 'primary' : 'outline'}
@@ -273,17 +316,19 @@ export function ExperiencesPage() {
               <Award className="h-4 w-4" aria-hidden="true" />
               Verified alumni only
             </Button>
-            <Button
-              size="sm"
-              variant={bookmarkedOnly ? 'primary' : 'outline'}
-              onClick={() => {
-                setBookmarkedOnly((v) => !v);
-                setPage(1);
-              }}
-            >
-              <Bookmark className="h-4 w-4" aria-hidden="true" />
-              Bookmarked
-            </Button>
+            {user && (
+              <Button
+                size="sm"
+                variant={bookmarkedOnly ? 'primary' : 'outline'}
+                onClick={() => {
+                  setBookmarkedOnly((v) => !v);
+                  setPage(1);
+                }}
+              >
+                <Bookmark className="h-4 w-4" aria-hidden="true" />
+                Bookmarked
+              </Button>
+            )}
           </div>
         </CardContent>
       </Card>
@@ -480,6 +525,22 @@ export function ExperiencesPage() {
               .split('\n')
               .map((s) => s.trim())
               .filter(Boolean);
+            const codingProblems = (form.codingProblemsText || '')
+              .split('\n')
+              .map((s) => s.trim())
+              .filter(Boolean);
+            const aptitudeQuestions = (form.aptitudeQuestionsText || '')
+              .split('\n')
+              .map((s) => s.trim())
+              .filter(Boolean);
+            const hrQuestions = (form.hrQuestionsText || '')
+              .split('\n')
+              .map((s) => s.trim())
+              .filter(Boolean);
+            const topicsCovered = (form.topicsText || '')
+              .split(',')
+              .map((s) => s.trim())
+              .filter(Boolean);
 
             saveMutation.mutate({
               companyName: form.companyName,
@@ -489,6 +550,11 @@ export function ExperiencesPage() {
               difficulty: form.difficulty,
               roundsSummary,
               questionsAsked,
+              codingProblems,
+              aptitudeQuestions,
+              hrQuestions,
+              topicsCovered,
+              supportingDocumentUrl: form.supportingDocumentUrl || '',
               tips: form.tips,
               isAnonymous: form.isAnonymous,
             });
@@ -545,14 +611,28 @@ export function ExperiencesPage() {
           />
           <div className="space-y-1.5">
             <label htmlFor="exp-questions" className="block text-sm font-medium">
-              Questions asked (one per line)
+              Technical & Coding Questions (one per line)
             </label>
             <textarea
               id="exp-questions"
               rows={3}
               value={form.questionsText}
               onChange={(e) => setForm({ ...form, questionsText: e.target.value })}
-              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-3 text-sm"
+              className="w-full rounded-xl border border-[#82715D]/35 dark:border-[#D5C4A1]/20 bg-[#FFFDF8] dark:bg-[#171613]/90 p-3 text-sm"
+            />
+          </div>
+          <div className="grid sm:grid-cols-2 gap-3">
+            <Input
+              label="Topics Covered (comma-separated)"
+              placeholder="DSA, DBMS, OS, System Design"
+              value={form.topicsText || ''}
+              onChange={(e) => setForm({ ...form, topicsText: e.target.value })}
+            />
+            <Input
+              label="Supporting Document URL (optional)"
+              placeholder="https://..."
+              value={form.supportingDocumentUrl || ''}
+              onChange={(e) => setForm({ ...form, supportingDocumentUrl: e.target.value })}
             />
           </div>
           <div className="space-y-1.5">

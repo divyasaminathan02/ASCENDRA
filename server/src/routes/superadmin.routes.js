@@ -3,11 +3,20 @@ import bcrypt from 'bcrypt';
 import { z } from 'zod';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
-import { College, User } from '../models/index.js';
+import {
+  College,
+  CollegeAssessment,
+  Company,
+  InterviewExperience,
+  PlacementRecord,
+  Post,
+  User,
+} from '../models/index.js';
 import { Errors } from '../utils/AppError.js';
 import { serializeUser } from '../utils/serializeUser.js';
 import { recordAudit } from '../utils/audit.js';
 import { buildPaginationMeta, parsePagination } from '../utils/pagination.js';
+import { escapeRegex } from '../utils/regex.js';
 
 const router = express.Router();
 router.use(requireAuth, requireRole('superadmin'));
@@ -15,13 +24,28 @@ router.use(requireAuth, requireRole('superadmin'));
 const createCollegeSchema = z.object({
   name: z.string().trim().min(3).max(160),
   code: z.string().trim().min(2).max(24).toUpperCase(),
+  collegeType: z
+    .enum(['IIT', 'NIT', 'IIIT', 'Public University', 'Private University', 'Engineering College', 'Demo'])
+    .optional()
+    .default('Engineering College'),
   city: z.string().trim().max(80).optional().default(''),
   state: z.string().trim().max(80).optional().default(''),
+  location: z.string().trim().max(160).optional().default(''),
+  website: z.string().trim().max(250).optional().default(''),
   domain: z.string().trim().toLowerCase().optional().default(''),
+  degreesOffered: z.array(z.string().trim()).optional().default([]),
+  description: z.string().trim().max(1500).optional().default(''),
 });
 
 const toggleCollegeSchema = z.object({
-  isActive: z.boolean(),
+  isActive: z.boolean().optional(),
+  verificationStatus: z.enum(['VERIFIED', 'PENDING', 'UNVERIFIED']).optional(),
+  name: z.string().trim().min(3).max(160).optional(),
+  city: z.string().trim().max(80).optional(),
+  state: z.string().trim().max(80).optional(),
+  website: z.string().trim().max(250).optional(),
+  degreesOffered: z.array(z.string().trim()).optional(),
+  description: z.string().trim().max(1500).optional(),
 });
 
 const createAdminSchema = z.object({
@@ -89,11 +113,11 @@ router.patch('/colleges/:id', validate({ body: toggleCollegeSchema }), async (re
   try {
     const college = await College.findByIdAndUpdate(
       req.params.id,
-      { $set: { isActive: req.body.isActive } },
+      { $set: req.body },
       { new: true }
     );
     if (!college) throw Errors.notFound('College not found.');
-    res.json({ success: true, data: college });
+    res.json({ success: true, data: { ...college.toObject(), id: college._id.toString() } });
   } catch (err) {
     next(err);
   }
@@ -161,6 +185,214 @@ router.post('/admins', validate({ body: createAdminSchema }), async (req, res, n
     });
 
     res.status(201).json({ success: true, data: serializeUser(populated) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Toggle/Approve College Admin Status
+router.patch('/admins/:id', async (req, res, next) => {
+  try {
+    const updated = await User.findOneAndUpdate(
+      { _id: req.params.id, role: 'admin' },
+      { $set: { isActive: Boolean(req.body.isActive) } },
+      { new: true }
+    ).populate('collegeId', 'name code city');
+    if (!updated) throw Errors.notFound('College admin not found.');
+    res.json({ success: true, data: serializeUser(updated) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Global Users Directory & Access Control
+router.get('/users', async (req, res, next) => {
+  try {
+    const { page, limit, skip } = parsePagination(req.query, 15, 50);
+    const filter = {};
+    if (req.query.role && req.query.role !== 'all') filter.role = req.query.role;
+    if (req.query.search) {
+      const rx = { $regex: escapeRegex(req.query.search), $options: 'i' };
+      filter.$or = [{ name: rx }, { email: rx }];
+    }
+    const [users, total] = await Promise.all([
+      User.find(filter)
+        .populate('collegeId', 'name code')
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+      User.countDocuments(filter),
+    ]);
+    res.json({
+      success: true,
+      data: {
+        items: users.map(serializeUser),
+        pagination: buildPaginationMeta({ page, limit, total }),
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/users/:id', async (req, res, next) => {
+  try {
+    const updates = {};
+    if (req.body.isActive !== undefined) updates.isActive = Boolean(req.body.isActive);
+    if (req.body.role) updates.role = req.body.role;
+    const updated = await User.findByIdAndUpdate(
+      req.params.id,
+      { $set: updates },
+      { new: true }
+    ).populate('collegeId', 'name code');
+    if (!updated) throw Errors.notFound('User not found.');
+    res.json({ success: true, data: serializeUser(updated) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Global Company Directory CRUD
+router.get('/companies', async (req, res, next) => {
+  try {
+    const { page, limit, skip } = parsePagination(req.query, 20, 60);
+    const filter = {};
+    if (req.query.search) {
+      const rx = { $regex: escapeRegex(req.query.search), $options: 'i' };
+      filter.$or = [{ name: rx }, { industry: rx }, { primaryCategory: rx }];
+    }
+    const [items, total] = await Promise.all([
+      Company.find(filter).sort({ isGlobalCatalog: -1, name: 1 }).skip(skip).limit(limit).lean(),
+      Company.countDocuments(filter),
+    ]);
+    res.json({
+      success: true,
+      data: {
+        items: items.map((c) => ({ ...c, id: c._id.toString() })),
+        pagination: buildPaginationMeta({ page, limit, total }),
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/companies', async (req, res, next) => {
+  try {
+    const { name, industry, primaryCategory, domain, website, description, rolesOffered } = req.body;
+    if (!name || String(name).trim().length < 2) {
+      throw Errors.badRequest('Company name is required.');
+    }
+    const slug = String(name)
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '');
+    const company = await Company.create({
+      name: String(name).trim(),
+      slug,
+      industry: industry || primaryCategory || 'Technology',
+      primaryCategory: primaryCategory || industry || 'Technology',
+      domain: domain || '',
+      website: website || '',
+      description: description || '',
+      rolesOffered: Array.isArray(rolesOffered) ? rolesOffered : [],
+      isGlobalCatalog: true,
+      verificationStatus: 'VERIFIED',
+    });
+    res.status(201).json({ success: true, data: { ...company.toObject(), id: company._id.toString() } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Global Platform Assessments Management
+router.get('/assessments', async (_req, res, next) => {
+  try {
+    const items = await CollegeAssessment.find({ scope: 'global' }).sort({ createdAt: -1 }).lean();
+    res.json({
+      success: true,
+      data: items.map((a) => ({ ...a, id: a._id.toString(), questionCount: a.questions?.length || 0 })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/assessments', async (req, res, next) => {
+  try {
+    const created = await CollegeAssessment.create({
+      collegeId: null,
+      createdBy: req.user._id,
+      scope: 'global',
+      title: req.body.title,
+      description: req.body.description || '',
+      category: req.body.category || 'technical',
+      durationMinutes: Number(req.body.durationMinutes || 30),
+      questions: req.body.questions || [],
+      isPublished: true,
+    });
+    res.status(201).json({ success: true, data: { ...created.toObject(), id: created._id.toString() } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Superadmin Platform Analytics & Content Moderation
+router.get('/analytics', async (_req, res, next) => {
+  try {
+    const [collegesCount, companiesCount, recordsCount, experiencesCount, postsCount, usersByRole] =
+      await Promise.all([
+        College.countDocuments(),
+        Company.countDocuments({ isGlobalCatalog: true }),
+        PlacementRecord.countDocuments({ verificationStatus: 'VERIFIED' }),
+        InterviewExperience.countDocuments(),
+        Post.countDocuments(),
+        User.aggregate([{ $group: { _id: '$role', count: { $sum: 1 } } }]),
+      ]);
+
+    const recentPosts = await Post.find()
+      .populate('authorId', 'name role')
+      .sort({ createdAt: -1 })
+      .limit(12)
+      .lean();
+
+    res.json({
+      success: true,
+      data: {
+        totals: {
+          collegesCount,
+          companiesCount,
+          recordsCount,
+          experiencesCount,
+          postsCount,
+        },
+        usersByRole: usersByRole.map((u) => ({ role: u._id, count: u.count })),
+        recentPosts: recentPosts.map((p) => ({
+          id: p._id.toString(),
+          title: p.title || p.content.slice(0, 60),
+          postType: p.postType,
+          moderationStatus: p.moderationStatus,
+          author: p.authorId,
+          createdAt: p.createdAt,
+        })),
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/moderation/posts/:id', async (req, res, next) => {
+  try {
+    const updated = await Post.findByIdAndUpdate(
+      req.params.id,
+      { $set: { moderationStatus: req.body.moderationStatus || 'active' } },
+      { new: true }
+    );
+    if (!updated) throw Errors.notFound('Post not found.');
+    res.json({ success: true, data: { id: updated._id.toString(), moderationStatus: updated.moderationStatus } });
   } catch (err) {
     next(err);
   }

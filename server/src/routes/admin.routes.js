@@ -6,7 +6,11 @@ import { validate } from '../middleware/validate.js';
 import {
   Application,
   AuditLog,
+  College,
+  CollegeAssessment,
+  CollegeAssessmentAttempt,
   Company,
+  Department,
   DSA_TOPICS,
   InterviewExperience,
   Notification,
@@ -983,6 +987,235 @@ router.get('/audit-logs', async (req, res, next) => {
         pagination: buildPaginationMeta({ page, limit, total }),
       },
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// College Profile & Placement Stats Management (strictly scoped to req.collegeId)
+router.get('/college-profile', async (req, res, next) => {
+  try {
+    const college = await College.findById(req.collegeId).lean();
+    if (!college) throw Errors.notFound('College not found.');
+    res.json({ success: true, data: { ...college, id: college._id.toString() } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/college-profile', async (req, res, next) => {
+  try {
+    const allowed = {};
+    const fields = [
+      'description',
+      'website',
+      'placementPortalUrl',
+      'officialReportsUrl',
+      'accreditation',
+      'degreesOffered',
+      'admissionInfo',
+      'placementStatsByYear',
+      'programmes',
+      'coverImageUrl',
+    ];
+    for (const f of fields) {
+      if (req.body[f] !== undefined) allowed[f] = req.body[f];
+    }
+
+    const updated = await College.findByIdAndUpdate(
+      req.collegeId,
+      { $set: allowed },
+      { new: true, runValidators: true }
+    ).lean();
+    if (!updated) throw Errors.notFound('College not found.');
+
+    await recordAudit({
+      collegeId: req.collegeId,
+      actorId: req.user._id,
+      actorRole: req.user.role,
+      action: 'COLLEGE_PROFILE_UPDATED',
+      resourceType: 'College',
+      resourceId: req.collegeId,
+      req,
+    });
+
+    res.json({ success: true, data: { ...updated, id: updated._id.toString() } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Department Management (strictly scoped to req.collegeId)
+router.get('/departments', async (req, res, next) => {
+  try {
+    const departments = await Department.find({ ...req.collegeFilter }).sort({ name: 1 }).lean();
+    res.json({
+      success: true,
+      data: departments.map((d) => ({ ...d, id: d._id.toString() })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const departmentSchema = z.object({
+  name: z.string().trim().min(2).max(120),
+  code: z.string().trim().max(20).optional().default(''),
+  degree: z.string().trim().max(60).optional().default('B.Tech'),
+  seats: z.coerce.number().int().min(0).nullable().optional(),
+  hodName: z.string().trim().max(120).optional().default(''),
+  description: z.string().trim().max(600).optional().default(''),
+});
+
+router.post('/departments', validate({ body: departmentSchema }), async (req, res, next) => {
+  try {
+    const dept = await Department.create({ ...req.body, collegeId: req.collegeId });
+    res.status(201).json({ success: true, data: { ...dept.toObject(), id: dept._id.toString() } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/departments/:id', async (req, res, next) => {
+  try {
+    const deleted = await Department.findOneAndDelete({
+      _id: req.params.id,
+      ...req.collegeFilter,
+    });
+    if (!deleted) throw Errors.notFound('Department not found in your college.');
+    res.json({ success: true, data: { deleted: true } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// College-Specific Assessments & Mock Test Management
+const collegeAssessmentSchema = z.object({
+  title: z.string().trim().min(3).max(180),
+  description: z.string().trim().max(1200).optional().default(''),
+  category: z.enum(['technical', 'aptitude', 'coding', 'mixed']).default('technical'),
+  allowedDepartments: z.array(z.string().trim()).optional().default([]),
+  allowedGraduationYears: z.array(z.coerce.number().int()).optional().default([]),
+  scheduledAt: z.string().optional().nullable(),
+  dueAt: z.string().optional().nullable(),
+  durationMinutes: z.coerce.number().int().min(5).max(240).default(30),
+  questions: z
+    .array(
+      z.object({
+        prompt: z.string().trim().min(3),
+        type: z.enum(['mcq', 'short', 'coding']).default('mcq'),
+        options: z.array(z.string().trim()).default([]),
+        correctAnswer: z.string().trim().min(1),
+        topic: z.string().trim().default('General'),
+        difficulty: z.enum(['easy', 'medium', 'hard']).default('medium'),
+        marks: z.coerce.number().int().min(1).max(100).default(10),
+        explanation: z.string().trim().optional().default(''),
+      })
+    )
+    .min(1),
+});
+
+router.get('/assessments', async (req, res, next) => {
+  try {
+    const items = await CollegeAssessment.find({ ...req.collegeFilter, scope: 'college' })
+      .sort({ createdAt: -1 })
+      .lean();
+    res.json({
+      success: true,
+      data: items.map((a) => ({ ...a, id: a._id.toString(), questionCount: a.questions?.length || 0 })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post(
+  '/assessments',
+  validate({ body: collegeAssessmentSchema }),
+  async (req, res, next) => {
+    try {
+      const created = await CollegeAssessment.create({
+        collegeId: req.collegeId,
+        createdBy: req.user._id,
+        scope: 'college',
+        title: req.body.title,
+        description: req.body.description,
+        category: req.body.category,
+        allowedDepartments: req.body.allowedDepartments,
+        allowedGraduationYears: req.body.allowedGraduationYears,
+        scheduledAt: req.body.scheduledAt ? new Date(req.body.scheduledAt) : null,
+        dueAt: req.body.dueAt ? new Date(req.body.dueAt) : null,
+        durationMinutes: req.body.durationMinutes,
+        questions: req.body.questions,
+        isPublished: true,
+      });
+
+      await recordAudit({
+        collegeId: req.collegeId,
+        actorId: req.user._id,
+        actorRole: req.user.role,
+        action: 'COLLEGE_ASSESSMENT_CREATED',
+        resourceType: 'CollegeAssessment',
+        resourceId: created._id,
+        req,
+      });
+
+      res.status(201).json({
+        success: true,
+        data: { ...created.toObject(), id: created._id.toString() },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.get('/assessments/:id/analytics', async (req, res, next) => {
+  try {
+    const assessment = await CollegeAssessment.findOne({
+      _id: req.params.id,
+      ...req.collegeFilter,
+    }).lean();
+    if (!assessment) throw Errors.notFound('Assessment not found in your college.');
+
+    const attempts = await CollegeAssessmentAttempt.find({ assessmentId: assessment._id })
+      .populate('studentId', 'name email department graduationYear')
+      .sort({ submittedAt: -1 })
+      .lean();
+
+    const avgPercentage = attempts.length
+      ? Math.round(attempts.reduce((s, a) => s + a.percentage, 0) / attempts.length)
+      : 0;
+
+    res.json({
+      success: true,
+      data: {
+        assessmentTitle: assessment.title,
+        totalAttempts: attempts.length,
+        avgPercentage,
+        attempts: attempts.map((a) => ({
+          id: a._id.toString(),
+          student: a.studentId,
+          score: a.score,
+          maxScore: a.maxScore,
+          percentage: a.percentage,
+          submittedAt: a.submittedAt,
+        })),
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/assessments/:id', async (req, res, next) => {
+  try {
+    const deleted = await CollegeAssessment.findOneAndDelete({
+      _id: req.params.id,
+      ...req.collegeFilter,
+    });
+    if (!deleted) throw Errors.notFound('Assessment not found in your college.');
+    res.json({ success: true, data: { deleted: true } });
   } catch (err) {
     next(err);
   }

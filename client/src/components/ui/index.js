@@ -1,6 +1,7 @@
 export { Button } from './Button';
 export { Input } from './Input';
 export { Select } from './Select';
+export { CollegeSearchSelect } from './CollegeSearchSelect';
 export { Badge } from './Badge';
 export {
   Card,

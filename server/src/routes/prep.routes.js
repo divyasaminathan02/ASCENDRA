@@ -48,6 +48,46 @@ const createMockSchema = z.object({
 
 router.get('/dashboard', async (req, res, next) => {
   try {
+    if (req.user.role === 'incoming_student' && !req.collegeId) {
+      const [shortlistedColleges, topCompanies, recentExperiences, recentNotifications] =
+        await Promise.all([
+          req.user.interestedCollegeIds?.length
+            ? Promise.resolve(req.user.interestedCollegeIds)
+            : [],
+          Company.find({ isGlobalCatalog: true }).sort({ name: 1 }).limit(6).lean(),
+          InterviewExperience.find({ verificationStatus: 'approved' })
+            .populate('authorId', 'name role department graduationYear currentCompany')
+            .sort({ isVerifiedPost: -1, createdAt: -1 })
+            .limit(4)
+            .lean(),
+          Notification.find({ userId: req.user._id }).sort({ createdAt: -1 }).limit(5).lean(),
+        ]);
+
+      return res.json({
+        success: true,
+        data: {
+          userCategory: 'incoming_student',
+          shortlistedColleges,
+          recommendedCompanies: topCompanies,
+          recentExperiences,
+          recentNotifications,
+          readinessScore: 0,
+          openDrivesCount: 0,
+          applicationsCount: 0,
+          completedTasksCount: 0,
+          totalTasksCount: 0,
+          progressRings: { readiness: 0, dsaMastery: 0, taskCompletion: 0, resumeScore: 0 },
+          applicationFunnel: { total: 0, stages: [] },
+          upcomingInterviews: [],
+          tasksDue: [],
+          tasks: [],
+          skillBreakdown: [],
+          mockInterviews: [],
+          hasSampleData: false,
+        },
+      });
+    }
+
     const [
       openDrivesCount,
       myApplications,

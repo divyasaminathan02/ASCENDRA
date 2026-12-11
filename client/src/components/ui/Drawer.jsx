@@ -20,7 +20,7 @@ export function Drawer({ open, onClose, title, side = 'right', children }) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex bg-slate-950/60 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex bg-[#171613]/75 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-label={title}
@@ -29,17 +29,19 @@ export function Drawer({ open, onClose, title, side = 'right', children }) {
       <div
         onClick={(e) => e.stopPropagation()}
         className={cn(
-          'relative h-full w-full max-w-sm bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col',
+          'relative h-full w-full max-w-sm bg-[#FAF6EE] dark:bg-[#211D19] border-[#82715D]/30 dark:border-[#D5C4A1]/20 shadow-2xl flex flex-col',
           side === 'left' ? 'mr-auto border-r' : 'ml-auto border-l'
         )}
       >
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100 dark:border-slate-800">
-          <h2 className="text-base font-bold text-slate-900 dark:text-white">{title}</h2>
+        <div className="flex items-center justify-between px-5 py-4 border-b border-[#82715D]/20 dark:border-[#D5C4A1]/15">
+          <h2 className="font-editorial text-base font-semibold text-[#171613] dark:text-[#E9E1D3]">
+            {title}
+          </h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close drawer"
-            className="rounded-xl p-1.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="rounded-xl p-1.5 text-[#82715D] hover:bg-[#EAE1D0] dark:hover:bg-[#302B25]"
           >
             <X className="h-5 w-5" />
           </button>

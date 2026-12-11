@@ -10,12 +10,12 @@ function resolveTheme(preference) {
   if (typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches) {
     return 'dark';
   }
-  return 'light';
+  return 'dark';
 }
 
 export function ThemeProvider({ children }) {
   const [preference, setPreference] = useState(() => {
-    return localStorage.getItem(STORAGE_KEY) || 'light';
+    return localStorage.getItem(STORAGE_KEY) || 'dark';
   });
   const [resolvedTheme, setResolvedTheme] = useState(() => resolveTheme(preference));
 

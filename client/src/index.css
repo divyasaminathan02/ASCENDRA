@@ -6,14 +6,21 @@
 
 @layer base {
   html {
-    font-family: 'Plus Jakarta Sans', Inter, system-ui, -apple-system, sans-serif;
+    font-family: Manrope, Inter, system-ui, -apple-system, sans-serif;
     scroll-behavior: smooth;
   }
 
   body {
     background-color: var(--bg-canvas);
     color: var(--text-primary);
-    transition: background-color 0.2s ease, color 0.2s ease;
+    transition: background-color 0.25s ease, color 0.25s ease;
+    overflow-x: hidden;
+  }
+
+  h1,
+  h2,
+  .font-editorial {
+    font-family: 'Playfair Display', Georgia, Cambria, serif;
   }
 
   *:focus-visible {
@@ -37,8 +44,8 @@
 
 .glass-surface {
   background: var(--bg-glass);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
   border: 1px solid var(--border-subtle);
 }
 
@@ -47,4 +54,57 @@
   border: 1px solid var(--border-subtle);
   box-shadow: var(--shadow-card);
   border-radius: var(--radius-card);
+}
+
+.editorial-grain {
+  background-image: radial-gradient(rgba(213, 196, 161, 0.04) 1px, transparent 0);
+  background-size: 20px 20px;
+}
+
+.editorial-divider {
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(213, 196, 161, 0.28) 20%,
+    rgba(213, 196, 161, 0.28) 80%,
+    transparent
+  );
+}
+
+/* Editorial surface harmony so existing sub-screens align with Obsidian & Champagne Gold */
+.dark .bg-slate-900,
+.dark .bg-slate-950 {
+  background-color: #211d19 !important;
+}
+.dark .bg-slate-800,
+.dark .bg-slate-800\/80,
+.dark .bg-slate-900\/80,
+.dark .bg-slate-900\/90 {
+  background-color: #2b2620 !important;
+}
+.dark .border-slate-800,
+.dark .border-slate-700 {
+  border-color: rgba(213, 196, 161, 0.16) !important;
+}
+.dark .text-slate-400,
+.dark .text-slate-500 {
+  color: #a49682 !important;
+}
+.dark .text-slate-300,
+.dark .text-slate-200 {
+  color: #e9e1d3 !important;
+}
+.dark .bg-indigo-600,
+.dark .bg-indigo-500 {
+  background-color: #d5c4a1 !important;
+  color: #171613 !important;
+}
+.dark .text-indigo-400,
+.dark .text-indigo-300 {
+  color: #d5c4a1 !important;
+}
+.dark .border-indigo-500,
+.dark .hover\:border-indigo-500\/40:hover {
+  border-color: rgba(213, 196, 161, 0.45) !important;
 }

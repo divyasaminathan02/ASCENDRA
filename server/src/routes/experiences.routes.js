@@ -1,6 +1,6 @@
 import express from 'express';
 import { z } from 'zod';
-import { requireAuth, requireRole, scopeCollege } from '../middleware/auth.js';
+import { optionalAuth, requireAuth, requireEnrolledCollege, requireRole, scopeCollege } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 import { Company, InterviewExperience, Notification } from '../models/index.js';
 import { Errors } from '../utils/AppError.js';
@@ -13,17 +13,25 @@ import {
 } from '../services/experiences.service.js';
 
 const router = express.Router();
-router.use(requireAuth, scopeCollege);
 
 const createExperienceSchema = z.object({
   companyName: z.string().trim().min(2).max(140),
   companyId: z.string().trim().optional(),
   role: z.string().trim().min(2).max(120),
-  year: z.coerce.number().int().min(2018).max(2035).default(2026),
+  year: z.coerce.number().int().min(2015).max(2035).default(2026),
+  interviewYear: z.coerce.number().int().min(2015).max(2035).optional(),
+  graduationYear: z.coerce.number().int().min(1990).max(2040).optional(),
   outcome: z.enum(['selected', 'rejected', 'waitlisted', 'ongoing']).default('selected'),
   difficulty: z.enum(['easy', 'medium', 'hard']).default('medium'),
-  tips: z.string().trim().max(2000).optional().default(''),
+  tips: z.string().trim().max(2500).optional().default(''),
   questionsAsked: z.array(z.string().trim().min(1)).max(25).optional().default([]),
+  technicalQuestions: z.array(z.string().trim().min(1)).max(25).optional().default([]),
+  codingProblems: z.array(z.string().trim().min(1)).max(20).optional().default([]),
+  aptitudeQuestions: z.array(z.string().trim().min(1)).max(20).optional().default([]),
+  hrQuestions: z.array(z.string().trim().min(1)).max(20).optional().default([]),
+  topicsCovered: z.array(z.string().trim().min(1)).max(20).optional().default([]),
+  supportingDocumentUrl: z.string().trim().max(400).optional().default(''),
+  supportingDocumentName: z.string().trim().max(200).optional().default(''),
   isAnonymous: z.boolean().optional().default(false),
   roundsSummary: z
     .array(
@@ -53,25 +61,45 @@ const moderateSchema = z.object({
   updates: editExperienceSchema.optional(),
 });
 
-router.get('/', async (req, res, next) => {
+router.get('/', optionalAuth, async (req, res, next) => {
   try {
     const { page, limit, skip } = parsePagination(req.query, 8, 50);
-    const { search, company, role, year, verifiedOnly, bookmarkedOnly, mine } = req.query;
+    const {
+      search,
+      company,
+      role,
+      year,
+      topic,
+      collegeId,
+      verifiedOnly,
+      bookmarkedOnly,
+      mine,
+      scope,
+    } = req.query;
 
-    const filter = { ...req.collegeFilter };
-    const isAdmin = ['admin', 'superadmin'].includes(req.user.role);
+    const isCrossCollege = !req.user || req.user.role === 'incoming_student' || scope === 'all';
+    const filter = {};
+    if (collegeId && collegeId !== 'all') {
+      filter.collegeId = collegeId;
+    } else if (!isCrossCollege && req.collegeId) {
+      filter.collegeId = req.collegeId;
+    }
 
-    if (mine === 'true') {
+    const isAdmin = req.user && ['admin', 'superadmin'].includes(req.user.role);
+
+    if (mine === 'true' && req.user) {
       filter.authorId = req.user._id;
-    } else if (!isAdmin) {
-      filter.$or = [{ verificationStatus: 'approved' }, { authorId: req.user._id }];
+    } else if (!isAdmin || isCrossCollege) {
+      filter.$or = req.user
+        ? [{ verificationStatus: 'approved' }, { authorId: req.user._id }]
+        : [{ verificationStatus: 'approved' }];
     }
 
     if (verifiedOnly === 'true') {
       filter.isVerifiedPost = true;
       filter.verificationStatus = 'approved';
     }
-    if (bookmarkedOnly === 'true') {
+    if (bookmarkedOnly === 'true' && req.user) {
       filter.bookmarks = req.user._id;
     }
     if (company && company !== 'all') {
@@ -83,11 +111,18 @@ router.get('/', async (req, res, next) => {
     if (year && year !== 'all') {
       filter.year = Number(year);
     }
+    if (topic && topic !== 'all') {
+      filter.topicsCovered = { $regex: escapeRegex(topic), $options: 'i' };
+    }
     if (search) {
       const safeSearch = escapeRegex(search);
       const searchCond = [
         { companyName: { $regex: safeSearch, $options: 'i' } },
         { role: { $regex: safeSearch, $options: 'i' } },
+        { questionsAsked: { $regex: safeSearch, $options: 'i' } },
+        { technicalQuestions: { $regex: safeSearch, $options: 'i' } },
+        { codingProblems: { $regex: safeSearch, $options: 'i' } },
+        { topicsCovered: { $regex: safeSearch, $options: 'i' } },
         { tips: { $regex: safeSearch, $options: 'i' } },
       ];
       if (filter.$or) {
@@ -100,14 +135,18 @@ router.get('/', async (req, res, next) => {
 
     const [items, total, facetsRaw] = await Promise.all([
       InterviewExperience.find(filter)
-        .populate('authorId', 'name role department graduationYear isSample')
+        .populate(
+          'authorId',
+          'name role department graduationYear currentCompany currentJobRole avatarUrl isSample'
+        )
+        .populate('collegeId', 'name code city')
         .sort({ isVerifiedPost: -1, createdAt: -1 })
         .skip(skip)
         .limit(limit)
         .lean(),
       InterviewExperience.countDocuments(filter),
-      InterviewExperience.find({ ...req.collegeFilter, verificationStatus: 'approved' })
-        .select('companyName role year')
+      InterviewExperience.find({ verificationStatus: 'approved' })
+        .select('companyName role year topicsCovered')
         .lean(),
     ]);
 
@@ -122,6 +161,7 @@ router.get('/', async (req, res, next) => {
           years: Array.from(new Set(facetsRaw.map((f) => f.year).filter(Boolean))).sort(
             (a, b) => b - a
           ),
+          topics: Array.from(new Set(facetsRaw.flatMap((f) => f.topicsCovered || []))).sort(),
         },
       },
     });
@@ -129,6 +169,8 @@ router.get('/', async (req, res, next) => {
     next(err);
   }
 });
+
+router.use(requireAuth, scopeCollege);
 
 router.get(
   '/moderation/queue',
@@ -168,7 +210,7 @@ router.get(
   }
 );
 
-router.post('/', validate({ body: createExperienceSchema }), async (req, res, next) => {
+router.post('/', requireEnrolledCollege, requireRole('student', 'alumni', 'admin', 'superadmin'), validate({ body: createExperienceSchema }), async (req, res, next) => {
   try {
     let companyId = req.body.companyId || undefined;
     if (!companyId) {
@@ -180,21 +222,41 @@ router.post('/', validate({ body: createExperienceSchema }), async (req, res, ne
     }
 
     const isAdmin = ['admin', 'superadmin'].includes(req.user.role);
+    const mergedQuestions = Array.from(
+      new Set([
+        ...(req.body.questionsAsked || []),
+        ...(req.body.technicalQuestions || []),
+        ...(req.body.codingProblems || []),
+        ...(req.body.aptitudeQuestions || []),
+        ...(req.body.hrQuestions || []),
+      ])
+    ).slice(0, 40);
 
     const exp = await InterviewExperience.create({
       collegeId: req.collegeId,
       authorId: req.user._id,
+      authorCollegeName: req.user.collegeId?.name || '',
+      graduationYear: req.body.graduationYear || req.user.graduationYear || undefined,
       companyId,
       companyName: req.body.companyName,
       role: req.body.role,
       year: req.body.year,
+      interviewYear: req.body.interviewYear || req.body.year,
       outcome: req.body.outcome,
       difficulty: req.body.difficulty,
       roundsSummary: req.body.roundsSummary,
-      questionsAsked: req.body.questionsAsked,
+      questionsAsked: mergedQuestions,
+      technicalQuestions: req.body.technicalQuestions,
+      codingProblems: req.body.codingProblems,
+      aptitudeQuestions: req.body.aptitudeQuestions,
+      hrQuestions: req.body.hrQuestions,
+      topicsCovered: req.body.topicsCovered,
+      supportingDocumentUrl: req.body.supportingDocumentUrl,
+      supportingDocumentName: req.body.supportingDocumentName,
       tips: req.body.tips,
       isAnonymous: req.body.isAnonymous,
       isVerifiedPost: false,
+      contributionType: isAdmin ? 'official' : 'community',
       verificationStatus: isAdmin ? 'approved' : 'pending',
       verifiedBy: isAdmin ? req.user._id : undefined,
       source: req.user.role === 'alumni' ? 'Alumni Submission' : 'Student Submission',

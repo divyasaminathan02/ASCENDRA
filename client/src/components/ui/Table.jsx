@@ -8,34 +8,34 @@ export function Table({ columns = [], data = [], keyField = 'id', emptyState = n
   return (
     <div
       className={cn(
-        'w-full overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900',
+        'w-full overflow-x-auto rounded-2xl border border-[#82715D]/25 dark:border-[#D5C4A1]/15 bg-[#FAF6EE] dark:bg-[#211D19]',
         className
       )}
     >
       <table className="w-full text-left border-collapse text-sm">
         <thead>
-          <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/50">
+          <tr className="border-b border-[#82715D]/20 dark:border-[#D5C4A1]/15 bg-[#EAE1D0]/60 dark:bg-[#302B25]/70">
             {columns.map((col) => (
               <th
                 key={col.key}
                 scope="col"
-                className="px-4 py-3.5 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 whitespace-nowrap"
+                className="px-4 py-3.5 text-[11px] font-bold uppercase tracking-[0.1em] text-[#5A4D3E] dark:text-[#D5C4A1] whitespace-nowrap"
               >
                 {col.header}
               </th>
             ))}
           </tr>
         </thead>
-        <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+        <tbody className="divide-y divide-[#82715D]/15 dark:divide-[#D5C4A1]/10">
           {data.map((row, idx) => (
             <tr
               key={row[keyField] || row._id || idx}
-              className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
+              className="hover:bg-[#EAE1D0]/40 dark:hover:bg-[#302B25]/50 transition-colors"
             >
               {columns.map((col) => (
                 <td
                   key={col.key}
-                  className="px-4 py-3.5 text-slate-700 dark:text-slate-300 align-middle"
+                  className="px-4 py-3.5 text-[#211D19] dark:text-[#E9E1D3] align-middle"
                 >
                   {col.render ? col.render(row) : row[col.key]}
                 </td>

@@ -1,13 +1,20 @@
 import { cn } from '@/utils/cn';
 
 const BADGE_VARIANTS = {
-  neutral: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border-slate-200 dark:border-slate-700',
-  primary: 'bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300 border-indigo-200 dark:border-indigo-500/30',
-  violet: 'bg-violet-50 text-violet-700 dark:bg-violet-500/15 dark:text-violet-300 border-violet-200 dark:border-violet-500/30',
-  amber: 'bg-amber-50 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300 border-amber-200 dark:border-amber-500/30',
-  success: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/30',
-  warning: 'bg-orange-50 text-orange-700 dark:bg-orange-500/15 dark:text-orange-300 border-orange-200 dark:border-orange-500/30',
-  danger: 'bg-red-50 text-red-700 dark:bg-red-500/15 dark:text-red-300 border-red-200 dark:border-red-500/30',
+  neutral:
+    'bg-[#EAE1D0] text-[#3E362C] dark:bg-[#302B25] dark:text-[#E9E1D3] border-[#82715D]/25 dark:border-[#D5C4A1]/20',
+  primary:
+    'bg-[#D5C4A1]/30 text-[#302B25] dark:bg-[#D5C4A1]/15 dark:text-[#D5C4A1] border-[#82715D]/35 dark:border-[#D5C4A1]/35',
+  violet:
+    'bg-[#82715D]/15 text-[#4D3F30] dark:bg-[#82715D]/25 dark:text-[#E9E1D3] border-[#82715D]/35 dark:border-[#82715D]/40',
+  amber:
+    'bg-[#D5C4A1]/40 text-[#211D19] dark:bg-[#D5C4A1]/20 dark:text-[#D5C4A1] border-[#B39463]/45',
+  success:
+    'bg-[#2F7A57]/12 text-[#235F43] dark:bg-[#79B88E]/15 dark:text-[#9FD6B0] border-[#2F7A57]/30 dark:border-[#79B88E]/30',
+  warning:
+    'bg-[#B37424]/15 text-[#7A4D12] dark:bg-[#D5C4A1]/15 dark:text-[#D5C4A1] border-[#B37424]/30',
+  danger:
+    'bg-[#B34038]/12 text-[#912E27] dark:bg-[#E07D75]/15 dark:text-[#F09E97] border-[#B34038]/30 dark:border-[#E07D75]/30',
 };
 
 export function Badge({ children, variant = 'neutral', className = '' }) {
