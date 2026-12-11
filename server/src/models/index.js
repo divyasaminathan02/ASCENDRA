@@ -1,7 +1,12 @@
 export { College, COLLEGE_DATA_ORIGINS, normalizeCollegeName } from './College.js';
 export { Department } from './Department.js';
 export { User, USER_ROLES, USER_CATEGORIES, roleToCategory } from './User.js';
-export { Company } from './Company.js';
+export {
+  Company,
+  COMPANY_DATA_CLASSIFICATIONS,
+  COMPANY_VERIFICATION_STATUSES,
+  normalizeCompanyName,
+} from './Company.js';
 export { PlacementRecord } from './PlacementRecord.js';
 export { SourceDocument, VERIFICATION_STATUSES } from './SourceDocument.js';
 export { PlacementDrive } from './PlacementDrive.js';

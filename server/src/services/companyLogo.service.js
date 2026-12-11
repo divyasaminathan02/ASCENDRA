@@ -1,5 +1,7 @@
+import { env } from '../config/env.js';
+
 const LOGO_CACHE = new Map();
-const MAX_CACHE_ITEMS = 600;
+const MAX_CACHE_ITEMS = 800;
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
 function setCachedEntry(key, value) {
@@ -21,28 +23,57 @@ export function sanitizeDomain(raw = '') {
   return cleaned;
 }
 
-export function buildCandidateLogoUrls(domain) {
-  const clean = sanitizeDomain(domain);
-  if (!clean) return [];
-  const withWww = clean.startsWith('www.') ? clean : `www.${clean}`;
-  return [
-    `https://t1.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&url=https://${withWww}&size=128`,
-    `https://t1.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&url=https://${clean}&size=128`,
-    `https://www.google.com/s2/favicons?domain=${encodeURIComponent(clean)}&sz=128`,
-    `https://icons.duckduckgo.com/ip3/${encodeURIComponent(clean)}.ico`,
-  ];
+function normalizeLogoUrl(raw = '') {
+  const val = String(raw || '').trim();
+  if (!val) return '';
+  if (val.startsWith('http://commons.wikimedia.org/')) {
+    return val.replace('http://', 'https://');
+  }
+  return val.startsWith('https://') ? val : '';
 }
 
-export async function resolveCachedCompanyLogo(domain) {
+export function buildCandidateLogoUrls(domain, preferredLogoUrl = '') {
   const clean = sanitizeDomain(domain);
-  if (!clean) return null;
+  const list = [];
 
-  const cached = LOGO_CACHE.get(clean);
+  if (clean && env.LOGO_DEV_PUBLISHABLE_KEY) {
+    list.push(
+      `https://img.logo.dev/${encodeURIComponent(clean)}?token=${encodeURIComponent(env.LOGO_DEV_PUBLISHABLE_KEY)}&size=128&fallback=404`
+    );
+  }
+
+  const normalizedPreferred = normalizeLogoUrl(preferredLogoUrl);
+  const looksWhiteOnly = /white\.(svg|png)/i.test(normalizedPreferred);
+
+  if (clean) {
+    const withWww = clean.startsWith('www.') ? clean : `www.${clean}`;
+    list.push(
+      `https://t1.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&url=https://${withWww}&size=128`,
+      `https://t1.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&url=https://${clean}&size=128`,
+      `https://www.google.com/s2/favicons?domain=${encodeURIComponent(clean)}&sz=128`,
+      `https://icons.duckduckgo.com/ip3/${encodeURIComponent(clean)}.ico`
+    );
+  }
+
+  if (normalizedPreferred && !looksWhiteOnly) {
+    list.push(normalizedPreferred);
+  }
+
+  return Array.from(new Set(list));
+}
+
+export async function resolveCachedCompanyLogo(domain, preferredLogoUrl = '') {
+  const clean = sanitizeDomain(domain);
+  const normalizedPreferred = normalizeLogoUrl(preferredLogoUrl);
+  const cacheKey = clean || normalizedPreferred;
+  if (!cacheKey) return null;
+
+  const cached = LOGO_CACHE.get(cacheKey);
   if (cached && Date.now() - cached.cachedAt < CACHE_TTL_MS) {
     return cached.ok ? cached : null;
   }
 
-  const candidates = buildCandidateLogoUrls(clean);
+  const candidates = buildCandidateLogoUrls(clean, normalizedPreferred);
   for (const url of candidates) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 3500);
@@ -50,7 +81,7 @@ export async function resolveCachedCompanyLogo(domain) {
       const response = await fetch(url, {
         signal: controller.signal,
         headers: {
-          'User-Agent': 'Mozilla/5.0 (compatible; AscendraLogoResolver/1.0)',
+          'User-Agent': env.WIKIDATA_USER_AGENT || 'AscendraLogoResolver/1.0',
           Accept: 'image/avif,image/webp,image/png,image/svg+xml,image/*,*/*;q=0.8',
         },
       });
@@ -62,8 +93,18 @@ export async function resolveCachedCompanyLogo(domain) {
       // Skip empty or tiny 1x1 placeholder responses
       if (buffer.length < 100) continue;
 
-      const entry = { ok: true, buffer, contentType, sourceUrl: url };
-      setCachedEntry(clean, entry);
+      const entry = {
+        ok: true,
+        buffer,
+        contentType,
+        sourceUrl: url,
+        provider: url.includes('img.logo.dev')
+          ? 'logo.dev'
+          : url.includes('wikimedia.org')
+            ? 'wikimedia-commons'
+            : 'cached-favicon',
+      };
+      setCachedEntry(cacheKey, entry);
       return entry;
     } catch {
       // Try next official fallback URL
@@ -72,6 +113,6 @@ export async function resolveCachedCompanyLogo(domain) {
     }
   }
 
-  setCachedEntry(clean, { ok: false });
+  setCachedEntry(cacheKey, { ok: false });
   return null;
 }

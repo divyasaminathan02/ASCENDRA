@@ -182,7 +182,15 @@ export function CompanyDetailPage() {
                 <Badge variant={verifiedCount > 0 ? 'success' : 'neutral'}>
                   {verifiedCount} {verifiedCount === 1 ? 'college' : 'colleges'} verified
                 </Badge>
-                {company.isSample && <Badge variant="amber">Sample data</Badge>}
+                {company.dataClassification === 'officially_verified' ||
+                company.verificationStatus === 'VERIFIED' ? (
+                  <Badge variant="success">Officially Verified</Badge>
+                ) : company.dataClassification === 'source_imported' ? (
+                  <Badge variant="primary">Source Imported</Badge>
+                ) : company.dataClassification === 'admin_added' ? (
+                  <Badge variant="neutral">Admin Added</Badge>
+                ) : null}
+                {company.isSample && <Badge variant="amber">Demo Data</Badge>}
               </div>
 
               <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
@@ -213,6 +221,14 @@ export function CompanyDetailPage() {
               </Button>
             </a>
           )}
+          {company.careersUrl && (
+            <a href={company.careersUrl} target="_blank" rel="noopener noreferrer">
+              <Button variant="outline">
+                Careers Page
+                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+              </Button>
+            </a>
+          )}
           <Link to="/study-plan">
             <Button>Create Prep Plan</Button>
           </Link>
@@ -239,7 +255,7 @@ export function CompanyDetailPage() {
           {collegeRecords.length === 0 ? (
             <EmptyState
               icon={FileCheck2}
-              title="No college-specific placement records published yet"
+              title="Placement information is not available yet."
               description={`ASCENDRA has not published verified college recruitment records for ${company.name} yet. Authorized college placement officers can add verified records directly from official campus placement portals.`}
             />
           ) : (
@@ -592,46 +608,134 @@ export function CompanyDetailPage() {
       )}
 
       {activeTab === 'overview' && (
-        <Card>
-          <CardContent className="p-6 space-y-5">
-            <p className="text-sm leading-relaxed text-slate-700 dark:text-slate-300">
-              {company.description || 'Real-world employer profile.'}
-            </p>
-            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-4">
-                <p className="text-xs font-semibold text-slate-500">Industry Categories</p>
-                <div className="flex flex-wrap gap-1.5 mt-2">
-                  {(company.categories?.length ? company.categories : [company.industry]).map((cat) => (
-                    <Badge key={cat} variant="primary">
-                      {cat}
-                    </Badge>
-                  ))}
-                </div>
-              </div>
-              <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-4">
-                <p className="text-xs font-semibold text-slate-500">Common Technical Skills</p>
-                <div className="flex flex-wrap gap-1 mt-2">
-                  {(company.requiredSkills || []).length > 0 ? (
-                    company.requiredSkills.map((s) => (
-                      <Badge key={s} variant="neutral">
-                        {s}
+        <div className="space-y-5">
+          <Card>
+            <CardHeader>
+              <CardTitle>Company Overview</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-5">
+              <p className="text-sm leading-relaxed text-slate-700 dark:text-slate-300">
+                {company.detailedDescription || company.shortDescription || company.description || 'Not Available'}
+              </p>
+              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-4 space-y-1">
+                  <p className="text-xs font-semibold text-slate-500">Industry & Classification</p>
+                  <p className="text-sm font-bold">{company.industry || company.primaryCategory || 'Not Available'}</p>
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {(company.categories?.length ? company.categories : [company.industry]).filter(Boolean).map((cat) => (
+                      <Badge key={cat} variant="primary">
+                        {cat}
                       </Badge>
-                    ))
-                  ) : (
-                    <span className="text-xs text-slate-500">{NOT_PUBLISHED}</span>
-                  )}
+                    ))}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-4 space-y-1.5">
+                  <p className="text-xs font-semibold text-slate-500">Headquarters & Official Links</p>
+                  <p className="text-sm font-bold">
+                    {company.headquarters || company.country || 'Not Available'}
+                  </p>
+                  <div className="flex flex-wrap gap-3 text-xs pt-1">
+                    {company.website && (
+                      <a
+                        href={company.website}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-indigo-600 dark:text-indigo-400 font-semibold hover:underline inline-flex items-center gap-1"
+                      >
+                        Website
+                        <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                      </a>
+                    )}
+                    {company.careersUrl && (
+                      <a
+                        href={company.careersUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-indigo-600 dark:text-indigo-400 font-semibold hover:underline inline-flex items-center gap-1"
+                      >
+                        Careers
+                        <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                      </a>
+                    )}
+                    {company.linkedinUrl && (
+                      <a
+                        href={company.linkedinUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-indigo-600 dark:text-indigo-400 font-semibold hover:underline inline-flex items-center gap-1"
+                      >
+                        LinkedIn
+                        <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                      </a>
+                    )}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-4">
+                  <p className="text-xs font-semibold text-slate-500">Common Technical Skills</p>
+                  <div className="flex flex-wrap gap-1 mt-2">
+                    {(company.requiredSkills || []).length > 0 ? (
+                      company.requiredSkills.map((s) => (
+                        <Badge key={s} variant="neutral">
+                          {s}
+                        </Badge>
+                      ))
+                    ) : (
+                      <span className="text-xs text-slate-500">Not Available</span>
+                    )}
+                  </div>
                 </div>
               </div>
-              <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-4">
-                <p className="text-xs font-semibold text-slate-500">Verified Recruitment Summary</p>
-                <p className="text-sm font-bold mt-2">
-                  {verifiedCount} {verifiedCount === 1 ? 'college' : 'colleges'} verified
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Company Source Information</CardTitle>
+            </CardHeader>
+            <CardContent className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
+              <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3.5">
+                <p className="font-semibold text-slate-500">Data Source</p>
+                <p className="font-bold mt-1 text-slate-900 dark:text-slate-100">
+                  {company.sourceProvider || company.source || 'Not Available'}
                 </p>
-                <p className="text-xs text-slate-500 mt-1">Years: {availableYearsText}</p>
+                {company.sourceRecordId && (
+                  <p className="text-[11px] text-slate-400 mt-0.5">Record ID: {company.sourceRecordId}</p>
+                )}
               </div>
-            </div>
-          </CardContent>
-        </Card>
+              <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3.5">
+                <p className="font-semibold text-slate-500">Official Source Link</p>
+                {company.sourceUrl || company.website ? (
+                  <a
+                    href={company.sourceUrl || company.website}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-bold text-indigo-600 dark:text-indigo-400 hover:underline mt-1"
+                  >
+                    Open Source Record
+                    <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                  </a>
+                ) : (
+                  <p className="font-bold mt-1">Not Available</p>
+                )}
+              </div>
+              <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3.5">
+                <p className="font-semibold text-slate-500">Last Updated Date</p>
+                <p className="font-bold mt-1 text-slate-900 dark:text-slate-100">
+                  {company.lastUpdated
+                    ? new Date(company.lastUpdated).toLocaleDateString()
+                    : 'Not Available'}
+                </p>
+              </div>
+              <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3.5">
+                <p className="font-semibold text-slate-500">Verification Status</p>
+                <p className="font-bold mt-1 text-slate-900 dark:text-slate-100">
+                  {company.verificationStatus || 'UNVERIFIED'} (
+                  {(company.dataClassification || 'admin_added').replace(/_/g, ' ')})
+                </p>
+              </div>
+            </CardContent>
+          </Card>
+        </div>
       )}
 
       {activeTab === 'questions' && (

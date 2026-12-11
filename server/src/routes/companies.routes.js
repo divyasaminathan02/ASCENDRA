@@ -12,6 +12,10 @@ import {
 } from '../models/index.js';
 import { COMPANY_CATEGORIES, REAL_WORLD_COMPANIES } from '../data/realCompaniesCatalog.js';
 import { resolveCachedCompanyLogo, sanitizeDomain } from '../services/companyLogo.service.js';
+import {
+  buildIndustryFilterClause,
+  DIRECTORY_INDUSTRY_FILTERS,
+} from '../services/companySync.service.js';
 import { Errors } from '../utils/AppError.js';
 import { buildPaginationMeta, parsePagination } from '../utils/pagination.js';
 import { escapeRegex } from '../utils/regex.js';
@@ -28,30 +32,37 @@ router.get('/logo/:identifier', async (req, res, next) => {
     const lowerId = rawId.toLowerCase();
     let domain = sanitizeDomain(req.query.domain || catalogDomainBySlug.get(lowerId) || '');
 
-    if (!domain && rawId && mongoose.connection.readyState === 1) {
+    let preferredLogoUrl = '';
+    if (rawId && mongoose.connection.readyState === 1) {
       const orClauses = [{ slug: lowerId }];
       if (mongoose.Types.ObjectId.isValid(rawId)) {
         orClauses.push({ _id: rawId });
       }
-      const company = await Company.findOne({ $or: orClauses }).select('domain website').lean();
-      domain = sanitizeDomain(company?.domain || company?.website || rawId);
+      const company = await Company.findOne({ $or: orClauses }).select('domain website logoUrl').lean();
+      if (!domain) {
+        domain = sanitizeDomain(company?.domain || company?.website || '');
+      }
+      preferredLogoUrl = company?.logoUrl || '';
     }
 
     if (!domain) {
       domain = sanitizeDomain(rawId);
     }
 
-    if (!domain) {
+    if (!domain && !preferredLogoUrl) {
       return res.status(404).end();
     }
 
-    const resolved = await resolveCachedCompanyLogo(domain);
+    const resolved = await resolveCachedCompanyLogo(domain, preferredLogoUrl);
     if (!resolved) {
       return res.status(404).end();
     }
 
     res.setHeader('Content-Type', resolved.contentType);
     res.setHeader('Cache-Control', 'public, max-age=86400');
+    if (resolved.provider) {
+      res.setHeader('X-Logo-Provider', resolved.provider);
+    }
     return res.send(resolved.buffer);
   } catch (err) {
     return next(err);
@@ -144,6 +155,8 @@ router.get('/', async (req, res, next) => {
     const {
       search,
       category,
+      industry,
+      classification,
       role,
       minPackage,
       maxPackage,
@@ -181,27 +194,39 @@ router.get('/', async (req, res, next) => {
     const scopeClauses = req.collegeId
       ? [{ isGlobalCatalog: true }, { collegeId: req.collegeId }]
       : [{ isGlobalCatalog: true }];
-    const andClauses = [{ $or: scopeClauses }];
+    const andClauses = [
+      { $or: scopeClauses },
+      // Do not display demo_data or rejected entries as genuine companies in the public/student directory
+      { isSample: { $ne: true } },
+      { dataClassification: { $ne: 'demo_data' } },
+      { verificationStatus: { $ne: 'REJECTED' } },
+    ];
 
     if (search) {
       const safeSearch = escapeRegex(search);
       andClauses.push({
         $or: [
           { name: { $regex: safeSearch, $options: 'i' } },
+          { normalizedName: { $regex: safeSearch, $options: 'i' } },
           { aliases: { $regex: safeSearch, $options: 'i' } },
           { industry: { $regex: safeSearch, $options: 'i' } },
           { primaryCategory: { $regex: safeSearch, $options: 'i' } },
           { categories: { $regex: safeSearch, $options: 'i' } },
+          { headquarters: { $regex: safeSearch, $options: 'i' } },
           { rolesOffered: { $regex: safeSearch, $options: 'i' } },
           { domain: { $regex: safeSearch, $options: 'i' } },
         ],
       });
     }
 
-    if (category && category !== 'all') {
-      andClauses.push({
-        $or: [{ categories: category }, { primaryCategory: category }],
-      });
+    const activeIndustryFilter = industry && industry !== 'all' ? industry : category;
+    const industryClause = buildIndustryFilterClause(activeIndustryFilter);
+    if (industryClause) {
+      andClauses.push(industryClause);
+    }
+
+    if (classification && classification !== 'all') {
+      andClauses.push({ dataClassification: classification });
     }
 
     if (role && role !== 'all') {
@@ -297,7 +322,14 @@ router.get('/', async (req, res, next) => {
     const pagedItems = allFiltered.slice(skip, skip + limit);
 
     const [allCompaniesMeta, allVerifiedYears] = await Promise.all([
-      Company.find({ $or: scopeClauses }).select('rolesOffered visitedYears categories primaryCategory').lean(),
+      Company.find({
+        $or: scopeClauses,
+        isSample: { $ne: true },
+        dataClassification: { $ne: 'demo_data' },
+        verificationStatus: { $ne: 'REJECTED' },
+      })
+        .select('rolesOffered visitedYears categories primaryCategory dataClassification')
+        .lean(),
       PlacementRecord.distinct('recruitmentYear', { verificationStatus: 'VERIFIED' }),
     ]);
 
@@ -325,6 +357,7 @@ router.get('/', async (req, res, next) => {
           verifiedCollegesTotal,
         },
         facets: {
+          industries: DIRECTORY_INDUSTRY_FILTERS,
           categories: COMPANY_CATEGORIES,
           roles: availableRoles,
           years: availableYears,

@@ -34,6 +34,17 @@ export function CompanyLogo({ company, size = 'md', className = '' }) {
   const candidates = useMemo(() => {
     const list = [];
     const baseApi = API_BASE_URL.replace(/\/$/, '');
+    const logoDevToken = import.meta.env.VITE_LOGO_DEV_TOKEN;
+    if (domain && logoDevToken) {
+      list.push(
+        `https://img.logo.dev/${encodeURIComponent(domain)}?token=${encodeURIComponent(logoDevToken)}&size=128&fallback=404`
+      );
+    }
+    const storedLogo = String(company?.logoUrl || '').trim();
+    const isExternalStored =
+      storedLogo.startsWith('https://') &&
+      !/white\.(svg|png)/i.test(storedLogo) &&
+      !storedLogo.includes('clearbit.com');
     if (domain) {
       const withWww = domain.startsWith('www.') ? domain : `www.${domain}`;
       list.push(
@@ -47,11 +58,14 @@ export function CompanyLogo({ company, size = 'md', className = '' }) {
         }`
       );
     }
+    if (isExternalStored) {
+      list.push(storedLogo);
+    }
     if (domain) {
       list.push(`https://icons.duckduckgo.com/ip3/${encodeURIComponent(domain)}.ico`);
     }
     return Array.from(new Set(list));
-  }, [domain, slug]);
+  }, [company?.logoUrl, domain, slug]);
 
   const cachedUrl = resolvedSrcCache.get(cacheKey);
   const [attemptIdx, setAttemptIdx] = useState(0);

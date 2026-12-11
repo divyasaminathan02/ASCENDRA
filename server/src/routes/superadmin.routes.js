@@ -8,7 +8,10 @@ import {
   COLLEGE_DATA_ORIGINS,
   CollegeAssessment,
   Company,
+  COMPANY_DATA_CLASSIFICATIONS,
+  COMPANY_VERIFICATION_STATUSES,
   InterviewExperience,
+  normalizeCompanyName,
   PlacementRecord,
   Post,
   User,
@@ -19,6 +22,13 @@ import {
   normalizeCollegeName,
   syncRealIndianColleges,
 } from '../services/collegeSync.service.js';
+import {
+  extractDomainFromUrl,
+  findDuplicateCompanyGroups,
+  findMatchingGlobalCompany,
+  mergeDuplicateCompanies,
+  syncCompaniesFromWikidata,
+} from '../services/companySync.service.js';
 import { Errors } from '../utils/AppError.js';
 import { serializeUser } from '../utils/serializeUser.js';
 import { recordAudit } from '../utils/audit.js';
@@ -346,14 +356,45 @@ router.patch('/users/:id', async (req, res, next) => {
   }
 });
 
-// Global Company Directory CRUD
+// Global Company Directory CRUD, Sync & Duplicate Resolution
+const superadminCompanyCreateSchema = z.object({
+  name: z.string().trim().min(2).max(140),
+  industry: z.string().trim().max(100).optional().default('Technology'),
+  primaryCategory: z.string().trim().max(100).optional().default(''),
+  companyType: z.string().trim().max(80).optional().default(''),
+  domain: z.string().trim().max(160).optional().default(''),
+  website: z.string().trim().max(300).optional().default(''),
+  careersUrl: z.string().trim().max(300).optional().default(''),
+  linkedinUrl: z.string().trim().max(300).optional().default(''),
+  logoUrl: z.string().trim().max(400).optional().default(''),
+  headquarters: z.string().trim().max(160).optional().default(''),
+  country: z.string().trim().max(100).optional().default(''),
+  shortDescription: z.string().trim().max(400).optional().default(''),
+  description: z.string().trim().max(1200).optional().default(''),
+  detailedDescription: z.string().trim().max(4000).optional().default(''),
+  rolesOffered: z.array(z.string().trim()).optional().default([]),
+  dataClassification: z.enum(COMPANY_DATA_CLASSIFICATIONS).optional().default('admin_added'),
+  verificationStatus: z.enum(COMPANY_VERIFICATION_STATUSES).optional().default('VERIFIED'),
+  verificationNotes: z.string().trim().max(600).optional().default(''),
+  sourceProvider: z.string().trim().max(120).optional().default('ASCENDRA Super Admin'),
+  sourceUrl: z.string().trim().max(500).optional().default(''),
+});
+
+const superadminCompanyPatchSchema = superadminCompanyCreateSchema.partial();
+
 router.get('/companies', async (req, res, next) => {
   try {
     const { page, limit, skip } = parsePagination(req.query, 20, 60);
     const filter = {};
     if (req.query.search) {
       const rx = { $regex: escapeRegex(req.query.search), $options: 'i' };
-      filter.$or = [{ name: rx }, { industry: rx }, { primaryCategory: rx }];
+      filter.$or = [{ name: rx }, { industry: rx }, { primaryCategory: rx }, { domain: rx }];
+    }
+    if (req.query.classification && req.query.classification !== 'all') {
+      filter.dataClassification = req.query.classification;
+    }
+    if (req.query.verificationStatus && req.query.verificationStatus !== 'all') {
+      filter.verificationStatus = req.query.verificationStatus;
     }
     const [items, total] = await Promise.all([
       Company.find(filter).sort({ isGlobalCatalog: -1, name: 1 }).skip(skip).limit(limit).lean(),
@@ -371,30 +412,166 @@ router.get('/companies', async (req, res, next) => {
   }
 });
 
-router.post('/companies', async (req, res, next) => {
+router.get('/companies/duplicates', async (_req, res, next) => {
   try {
-    const { name, industry, primaryCategory, domain, website, description, rolesOffered } = req.body;
-    if (!name || String(name).trim().length < 2) {
-      throw Errors.badRequest('Company name is required.');
+    const groups = await findDuplicateCompanyGroups();
+    res.json({ success: true, data: groups });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/companies/sync', async (req, res, next) => {
+  try {
+    const { mode = 'enrich_and_discover', discoverLimit = 35, enrichLimit = 100 } = req.body || {};
+    const stats = await syncCompaniesFromWikidata({
+      actorId: req.user._id,
+      mode,
+      discoverLimit: Math.min(Number(discoverLimit) || 35, 60),
+      enrichLimit: Math.min(Number(enrichLimit) || 100, 200),
+    });
+    await recordAudit({
+      collegeId: req.user.collegeId || undefined,
+      actorId: req.user._id,
+      actorRole: req.user.role,
+      action: 'COMPANY_WIKIDATA_SYNC',
+      resourceType: 'Company',
+      metadata: stats,
+      req,
+    });
+    res.json({ success: true, data: stats });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/companies/merge', async (req, res, next) => {
+  try {
+    const { keepId, mergeId } = req.body || {};
+    const merged = await mergeDuplicateCompanies({
+      keepId,
+      mergeId,
+      actorId: req.user._id,
+      actorRole: req.user.role,
+      req,
+    });
+    res.json({ success: true, data: { ...merged.toObject(), id: merged._id.toString() } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/companies', validate({ body: superadminCompanyCreateSchema }), async (req, res, next) => {
+  try {
+    const cleanDomain = extractDomainFromUrl(req.body.domain || req.body.website);
+    const existing = await findMatchingGlobalCompany({
+      name: req.body.name,
+      domain: cleanDomain,
+    });
+    if (existing) {
+      throw Errors.conflict(
+        `A matching company (${existing.name}${existing.domain ? ` / ${existing.domain}` : ''}) already exists in the catalog.`
+      );
     }
-    const slug = String(name)
+
+    const slug = String(req.body.name)
       .trim()
       .toLowerCase()
+      .replace(/&/g, ' and ')
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-|-$/g, '');
+
+    const category = req.body.primaryCategory || req.body.industry || 'Technology';
     const company = await Company.create({
-      name: String(name).trim(),
+      ...req.body,
+      name: req.body.name.trim(),
+      normalizedName: normalizeCompanyName(req.body.name),
       slug,
-      industry: industry || primaryCategory || 'Technology',
-      primaryCategory: primaryCategory || industry || 'Technology',
-      domain: domain || '',
-      website: website || '',
-      description: description || '',
-      rolesOffered: Array.isArray(rolesOffered) ? rolesOffered : [],
+      industry: req.body.industry || category,
+      primaryCategory: category,
+      categories: [category],
+      domain: cleanDomain,
+      description: req.body.description || req.body.shortDescription || '',
+      shortDescription: req.body.shortDescription || req.body.description || '',
       isGlobalCatalog: true,
-      verificationStatus: 'VERIFIED',
+      isSample: req.body.dataClassification === 'demo_data',
+      source: req.body.sourceProvider || 'ASCENDRA Super Admin',
+      verifiedAt: req.body.verificationStatus === 'VERIFIED' ? new Date() : null,
+      createdBy: req.user._id,
+      updatedBy: req.user._id,
+      lastUpdated: new Date(),
     });
+
+    await recordAudit({
+      collegeId: req.user.collegeId || undefined,
+      actorId: req.user._id,
+      actorRole: req.user.role,
+      action: 'COMPANY_CREATED',
+      resourceType: 'Company',
+      resourceId: company._id,
+      req,
+    });
+
     res.status(201).json({ success: true, data: { ...company.toObject(), id: company._id.toString() } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/companies/:id', validate({ body: superadminCompanyPatchSchema }), async (req, res, next) => {
+  try {
+    const existing = await Company.findById(req.params.id);
+    if (!existing) throw Errors.notFound('Company not found.');
+
+    const updates = { ...req.body, updatedBy: req.user._id, lastUpdated: new Date() };
+    if (updates.name) {
+      updates.normalizedName = normalizeCompanyName(updates.name);
+    }
+    if (updates.domain !== undefined || updates.website !== undefined) {
+      updates.domain = extractDomainFromUrl(updates.domain || updates.website || existing.website);
+    }
+    if (updates.primaryCategory && (!existing.categories || !existing.categories.includes(updates.primaryCategory))) {
+      updates.categories = Array.from(new Set([updates.primaryCategory, ...(existing.categories || [])]));
+    }
+    if (updates.verificationStatus === 'VERIFIED') {
+      updates.verifiedAt = new Date();
+      if (!updates.dataClassification && existing.dataClassification === 'source_imported') {
+        updates.dataClassification = 'officially_verified';
+      }
+    }
+    if (updates.description && !updates.shortDescription) {
+      updates.shortDescription = updates.description.slice(0, 380);
+    } else if (updates.shortDescription && !updates.description) {
+      updates.description = updates.shortDescription;
+    }
+
+    const updated = await Company.findByIdAndUpdate(
+      req.params.id,
+      { $set: updates },
+      { new: true }
+    ).lean();
+
+    await recordAudit({
+      collegeId: req.user.collegeId || undefined,
+      actorId: req.user._id,
+      actorRole: req.user.role,
+      action:
+        updates.verificationStatus === 'VERIFIED'
+          ? 'COMPANY_VERIFIED'
+          : updates.verificationStatus === 'REJECTED'
+            ? 'COMPANY_REJECTED'
+            : 'COMPANY_UPDATED',
+      resourceType: 'Company',
+      resourceId: existing._id,
+      metadata: {
+        name: updated.name,
+        verificationStatus: updated.verificationStatus,
+        dataClassification: updated.dataClassification,
+      },
+      req,
+    });
+
+    res.json({ success: true, data: { ...updated, id: updated._id.toString() } });
   } catch (err) {
     next(err);
   }

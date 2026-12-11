@@ -130,8 +130,11 @@ export function CompaniesPage() {
                 setPage(1);
               }}
               options={[
-                { value: 'all', label: 'All 12 Industry Categories' },
-                ...(facets.categories || []).map((cat) => ({ value: cat, label: cat })),
+                { value: 'all', label: 'All Industries' },
+                ...(facets.industries || []).map((ind) => ({ value: ind, label: ind })),
+                ...(facets.categories || [])
+                  .filter((cat) => !(facets.industries || []).includes(cat))
+                  .map((cat) => ({ value: cat, label: `Catalog: ${cat}` })),
               ]}
             />
           </div>
@@ -239,17 +242,27 @@ export function CompaniesPage() {
                               <h2 className="text-base font-bold truncate group-hover:text-indigo-600 dark:group-hover:text-indigo-400">
                                 {c.name}
                               </h2>
-                              {c.isSample && <Badge variant="amber">Sample data</Badge>}
+                              {c.dataClassification === 'officially_verified' ||
+                              c.verificationStatus === 'VERIFIED' ? (
+                                <Badge variant="success">Officially Verified</Badge>
+                              ) : c.dataClassification === 'source_imported' ? (
+                                <Badge variant="primary">Source Imported</Badge>
+                              ) : c.dataClassification === 'admin_added' ? (
+                                <Badge variant="neutral">Admin Added</Badge>
+                              ) : c.isSample ? (
+                                <Badge variant="amber">Demo Data</Badge>
+                              ) : null}
                             </div>
                             <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
                               {c.primaryCategory || c.industry}
+                              {c.headquarters ? ` • ${c.headquarters}` : ''}
                             </p>
                           </div>
                         </div>
 
-                        {c.description && (
+                        {(c.shortDescription || c.description) && (
                           <p className="text-xs text-slate-600 dark:text-slate-400 line-clamp-2 leading-relaxed">
-                            {c.description}
+                            {c.shortDescription || c.description}
                           </p>
                         )}
 
@@ -303,6 +316,18 @@ export function CompaniesPage() {
             })}
           </div>
           <Pagination pagination={pagination} onPageChange={setPage} />
+          {import.meta.env.VITE_LOGO_DEV_TOKEN && (
+            <p className="text-[11px] text-slate-400 text-center pt-1">
+              <a
+                href="https://logo.dev"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline hover:text-slate-600 dark:hover:text-slate-200"
+              >
+                Logos provided by Logo.dev
+              </a>
+            </p>
+          )}
         </>
       )}
     </div>

@@ -41,6 +41,12 @@ export function SuperadminCollegesPage() {
   const [collegeModalOpen, setCollegeModalOpen] = useState(false);
   const [adminModalOpen, setAdminModalOpen] = useState(false);
   const [companyModalOpen, setCompanyModalOpen] = useState(false);
+  const [companyDupModalOpen, setCompanyDupModalOpen] = useState(false);
+  const [editingCompanyId, setEditingCompanyId] = useState(null);
+  const [companyPage, setCompanyPage] = useState(1);
+  const [companySearch, setCompanySearch] = useState('');
+  const [companyClassFilter, setCompanyClassFilter] = useState('all');
+  const [companyStatusFilter, setCompanyStatusFilter] = useState('all');
   const [assessModalOpen, setAssessModalOpen] = useState(false);
 
   const [collegeForm, setCollegeForm] = useState({
@@ -55,8 +61,17 @@ export function SuperadminCollegesPage() {
   const [companyForm, setCompanyForm] = useState({
     name: '',
     primaryCategory: 'Technology',
+    industry: 'Technology',
     domain: '',
     website: '',
+    careersUrl: '',
+    linkedinUrl: '',
+    logoUrl: '',
+    headquarters: '',
+    country: '',
+    shortDescription: '',
+    dataClassification: 'admin_added',
+    verificationStatus: 'VERIFIED',
   });
   const [assessForm, setAssessForm] = useState({
     title: '',
@@ -100,13 +115,30 @@ export function SuperadminCollegesPage() {
     },
   });
 
-  const { data: companiesData } = useQuery({
-    queryKey: ['superadmin-companies'],
+  const { data: companiesResponse } = useQuery({
+    queryKey: ['superadmin-companies', companyPage, companySearch, companyClassFilter, companyStatusFilter],
     queryFn: async () => {
-      const { data: res } = await api.get('/superadmin/companies');
-      return res.data.items;
+      const { data: res } = await api.get('/superadmin/companies', {
+        params: {
+          page: companyPage,
+          limit: 15,
+          search: companySearch || undefined,
+          classification: companyClassFilter,
+          verificationStatus: companyStatusFilter,
+        },
+      });
+      return res.data;
     },
     enabled: tab === 'companies',
+  });
+
+  const { data: companyDuplicates = [], refetch: refetchCompanyDuplicates } = useQuery({
+    queryKey: ['superadmin-company-duplicates'],
+    queryFn: async () => {
+      const { data: res } = await api.get('/superadmin/companies/duplicates');
+      return res.data;
+    },
+    enabled: companyDupModalOpen,
   });
 
   const { data: globalAssessments = [] } = useQuery({
@@ -211,15 +243,81 @@ export function SuperadminCollegesPage() {
     },
   });
 
-  const createCompanyMutation = useMutation({
-    mutationFn: (payload) => api.post('/superadmin/companies', payload),
+  const resetCompanyForm = () => {
+    setEditingCompanyId(null);
+    setCompanyForm({
+      name: '',
+      primaryCategory: 'Technology',
+      industry: 'Technology',
+      domain: '',
+      website: '',
+      careersUrl: '',
+      linkedinUrl: '',
+      logoUrl: '',
+      headquarters: '',
+      country: '',
+      shortDescription: '',
+      dataClassification: 'admin_added',
+      verificationStatus: 'VERIFIED',
+    });
+  };
+
+  const saveCompanyMutation = useMutation({
+    mutationFn: (payload) =>
+      editingCompanyId
+        ? api.patch(`/superadmin/companies/${editingCompanyId}`, payload)
+        : api.post('/superadmin/companies', payload),
     onSuccess: () => {
       setCompanyModalOpen(false);
-      setCompanyForm({ name: '', primaryCategory: 'Technology', domain: '', website: '' });
+      resetCompanyForm();
       queryClient.invalidateQueries({ queryKey: ['superadmin-companies'] });
-      toast({ title: 'Company added to directory', type: 'success' });
+      queryClient.invalidateQueries({ queryKey: ['companies'] });
+      toast({
+        title: editingCompanyId ? 'Company updated' : 'Company added to directory',
+        type: 'success',
+      });
     },
     onError: (err) => toast({ title: 'Error', description: getApiErrorMessage(err), type: 'error' }),
+  });
+
+  const updateCompanyStatusMutation = useMutation({
+    mutationFn: ({ id, ...patch }) => api.patch(`/superadmin/companies/${id}`, patch),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['superadmin-companies'] });
+      queryClient.invalidateQueries({ queryKey: ['companies'] });
+      toast({ title: 'Company verification updated', type: 'success' });
+    },
+    onError: (err) => toast({ title: 'Error', description: getApiErrorMessage(err), type: 'error' }),
+  });
+
+  const syncCompaniesMutation = useMutation({
+    mutationFn: () =>
+      api.post('/superadmin/companies/sync', {
+        mode: 'enrich_and_discover',
+        enrichLimit: 100,
+        discoverLimit: 35,
+      }),
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: ['superadmin-companies'] });
+      queryClient.invalidateQueries({ queryKey: ['companies'] });
+      const d = res.data.data;
+      toast({
+        title: `Wikidata sync: ${d.enrichedExisting} enriched, ${d.importedNew} imported`,
+        type: 'success',
+      });
+    },
+    onError: (err) => toast({ title: 'Company sync failed', description: getApiErrorMessage(err), type: 'error' }),
+  });
+
+  const mergeCompanyMutation = useMutation({
+    mutationFn: (payload) => api.post('/superadmin/companies/merge', payload),
+    onSuccess: () => {
+      refetchCompanyDuplicates();
+      queryClient.invalidateQueries({ queryKey: ['superadmin-companies'] });
+      queryClient.invalidateQueries({ queryKey: ['companies'] });
+      toast({ title: 'Merged duplicate companies safely', type: 'success' });
+    },
+    onError: (err) => toast({ title: 'Merge failed', description: getApiErrorMessage(err), type: 'error' }),
   });
 
   const createAssessmentMutation = useMutation({
@@ -443,24 +541,193 @@ export function SuperadminCollegesPage() {
 
       {tab === 'companies' && (
         <div className="space-y-4">
-          <div className="flex justify-end">
-            <Button onClick={() => setCompanyModalOpen(true)}>
-              <Plus className="h-4 w-4" /> Add Employer
-            </Button>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
+              <Input
+                aria-label="Search companies"
+                placeholder="Search company, domain, industry..."
+                value={companySearch}
+                onChange={(e) => {
+                  setCompanySearch(e.target.value);
+                  setCompanyPage(1);
+                }}
+              />
+              <Select
+                aria-label="Filter classification"
+                value={companyClassFilter}
+                onChange={(e) => {
+                  setCompanyClassFilter(e.target.value);
+                  setCompanyPage(1);
+                }}
+                options={[
+                  { value: 'all', label: 'All Origins' },
+                  { value: 'officially_verified', label: 'Officially Verified' },
+                  { value: 'source_imported', label: 'Source Imported' },
+                  { value: 'admin_added', label: 'Admin Added' },
+                  { value: 'demo_data', label: 'Demo Data' },
+                ]}
+              />
+              <Select
+                aria-label="Filter status"
+                value={companyStatusFilter}
+                onChange={(e) => {
+                  setCompanyStatusFilter(e.target.value);
+                  setCompanyPage(1);
+                }}
+                options={[
+                  { value: 'all', label: 'All Statuses' },
+                  { value: 'PENDING', label: 'Pending Review' },
+                  { value: 'VERIFIED', label: 'Verified' },
+                  { value: 'REJECTED', label: 'Rejected' },
+                  { value: 'UNVERIFIED', label: 'Unverified' },
+                ]}
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="outline"
+                loading={syncCompaniesMutation.isPending}
+                onClick={() => syncCompaniesMutation.mutate()}
+              >
+                Sync Wikidata Companies
+              </Button>
+              <Button variant="outline" onClick={() => setCompanyDupModalOpen(true)}>
+                Review Duplicates
+              </Button>
+              <Button
+                onClick={() => {
+                  resetCompanyForm();
+                  setCompanyModalOpen(true);
+                }}
+              >
+                <Plus className="h-4 w-4" /> Add Company
+              </Button>
+            </div>
           </div>
+
           <Table
-            data={companiesData || []}
+            data={companiesResponse?.items || []}
             columns={[
-              { key: 'name', header: 'Company' },
+              {
+                key: 'name',
+                header: 'Company',
+                render: (row) => (
+                  <div>
+                    <p className="font-semibold">{row.name}</p>
+                    <p className="text-[11px] text-slate-400">
+                      {row.domain || 'No domain'} {row.headquarters ? `• ${row.headquarters}` : ''}
+                    </p>
+                  </div>
+                ),
+              },
               { key: 'primaryCategory', header: 'Industry' },
-              { key: 'domain', header: 'Domain' },
+              {
+                key: 'dataClassification',
+                header: 'Source & Origin',
+                render: (row) => (
+                  <div>
+                    <Badge
+                      variant={
+                        row.dataClassification === 'officially_verified'
+                          ? 'success'
+                          : row.dataClassification === 'source_imported'
+                            ? 'primary'
+                            : row.dataClassification === 'demo_data'
+                              ? 'amber'
+                              : 'neutral'
+                      }
+                    >
+                      {(row.dataClassification || 'admin_added').replace(/_/g, ' ')}
+                    </Badge>
+                    <p className="text-[10px] text-slate-400 mt-0.5">{row.sourceProvider || row.source}</p>
+                  </div>
+                ),
+              },
               {
                 key: 'verificationStatus',
                 header: 'Status',
-                render: (row) => <Badge variant="success">{row.verificationStatus || 'VERIFIED'}</Badge>,
+                render: (row) => (
+                  <Badge
+                    variant={
+                      row.verificationStatus === 'VERIFIED'
+                        ? 'success'
+                        : row.verificationStatus === 'REJECTED'
+                          ? 'danger'
+                          : 'amber'
+                    }
+                  >
+                    {row.verificationStatus || 'UNVERIFIED'}
+                  </Badge>
+                ),
+              },
+              {
+                key: 'actions',
+                header: 'Actions',
+                render: (row) => (
+                  <div className="flex flex-wrap gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setEditingCompanyId(row.id);
+                        setCompanyForm({
+                          name: row.name || '',
+                          primaryCategory: row.primaryCategory || row.industry || 'Technology',
+                          industry: row.industry || row.primaryCategory || 'Technology',
+                          domain: row.domain || '',
+                          website: row.website || '',
+                          careersUrl: row.careersUrl || '',
+                          linkedinUrl: row.linkedinUrl || '',
+                          logoUrl: row.logoUrl || '',
+                          headquarters: row.headquarters || '',
+                          country: row.country || '',
+                          shortDescription: row.shortDescription || row.description || '',
+                          dataClassification: row.dataClassification || 'admin_added',
+                          verificationStatus: row.verificationStatus || 'UNVERIFIED',
+                        });
+                        setCompanyModalOpen(true);
+                      }}
+                    >
+                      Edit
+                    </Button>
+                    {row.verificationStatus !== 'VERIFIED' && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          updateCompanyStatusMutation.mutate({
+                            id: row.id,
+                            verificationStatus: 'VERIFIED',
+                            dataClassification: 'officially_verified',
+                          })
+                        }
+                      >
+                        Approve
+                      </Button>
+                    )}
+                    {row.verificationStatus !== 'REJECTED' && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          updateCompanyStatusMutation.mutate({
+                            id: row.id,
+                            verificationStatus: 'REJECTED',
+                          })
+                        }
+                      >
+                        Reject
+                      </Button>
+                    )}
+                  </div>
+                ),
               },
             ]}
           />
+          {companiesResponse?.pagination && (
+            <Pagination pagination={companiesResponse.pagination} onPageChange={setCompanyPage} />
+          )}
         </div>
       )}
 
@@ -670,34 +937,172 @@ export function SuperadminCollegesPage() {
         </form>
       </Modal>
 
-      <Modal open={companyModalOpen} onClose={() => setCompanyModalOpen(false)} title="Add Employer to Directory">
+      <Modal
+        open={companyModalOpen}
+        onClose={() => {
+          setCompanyModalOpen(false);
+          resetCompanyForm();
+        }}
+        title={editingCompanyId ? 'Edit Company Details' : 'Add Genuine Company to Directory'}
+        size="lg"
+      >
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            createCompanyMutation.mutate(companyForm);
+            saveCompanyMutation.mutate(companyForm);
           }}
-          className="space-y-4"
+          className="space-y-3"
         >
+          <div className="grid sm:grid-cols-2 gap-3">
+            <Input
+              label="Company Name"
+              required
+              value={companyForm.name}
+              onChange={(e) => setCompanyForm({ ...companyForm, name: e.target.value })}
+            />
+            <Input
+              label="Primary Industry"
+              value={companyForm.primaryCategory}
+              onChange={(e) =>
+                setCompanyForm({ ...companyForm, primaryCategory: e.target.value, industry: e.target.value })
+              }
+            />
+          </div>
+          <div className="grid sm:grid-cols-2 gap-3">
+            <Input
+              label="Official Website"
+              placeholder="https://www.company.com"
+              value={companyForm.website}
+              onChange={(e) => setCompanyForm({ ...companyForm, website: e.target.value })}
+            />
+            <Input
+              label="Domain (e.g., company.com)"
+              value={companyForm.domain}
+              onChange={(e) => setCompanyForm({ ...companyForm, domain: e.target.value })}
+            />
+          </div>
+          <div className="grid sm:grid-cols-2 gap-3">
+            <Input
+              label="Careers Page URL"
+              value={companyForm.careersUrl}
+              onChange={(e) => setCompanyForm({ ...companyForm, careersUrl: e.target.value })}
+            />
+            <Input
+              label="LinkedIn Company Page"
+              value={companyForm.linkedinUrl}
+              onChange={(e) => setCompanyForm({ ...companyForm, linkedinUrl: e.target.value })}
+            />
+          </div>
+          <div className="grid sm:grid-cols-3 gap-3">
+            <Input
+              label="Headquarters"
+              value={companyForm.headquarters}
+              onChange={(e) => setCompanyForm({ ...companyForm, headquarters: e.target.value })}
+            />
+            <Input
+              label="Country"
+              value={companyForm.country}
+              onChange={(e) => setCompanyForm({ ...companyForm, country: e.target.value })}
+            />
+            <Input
+              label="Official Logo URL"
+              value={companyForm.logoUrl}
+              onChange={(e) => setCompanyForm({ ...companyForm, logoUrl: e.target.value })}
+            />
+          </div>
           <Input
-            label="Company Name"
-            required
-            value={companyForm.name}
-            onChange={(e) => setCompanyForm({ ...companyForm, name: e.target.value })}
+            label="Short Description"
+            value={companyForm.shortDescription}
+            onChange={(e) => setCompanyForm({ ...companyForm, shortDescription: e.target.value })}
           />
-          <Input
-            label="Industry / Category"
-            value={companyForm.primaryCategory}
-            onChange={(e) => setCompanyForm({ ...companyForm, primaryCategory: e.target.value })}
-          />
-          <Input
-            label="Domain (for logo, e.g., stripe.com)"
-            value={companyForm.domain}
-            onChange={(e) => setCompanyForm({ ...companyForm, domain: e.target.value })}
-          />
-          <Button type="submit" loading={createCompanyMutation.isPending}>
-            Save Employer
-          </Button>
+          <div className="grid sm:grid-cols-2 gap-3">
+            <Select
+              label="Data Classification"
+              value={companyForm.dataClassification}
+              onChange={(e) => setCompanyForm({ ...companyForm, dataClassification: e.target.value })}
+              options={[
+                { value: 'officially_verified', label: 'Officially Verified' },
+                { value: 'admin_added', label: 'Admin Added' },
+                { value: 'source_imported', label: 'Source Imported' },
+                { value: 'demo_data', label: 'Demo Data' },
+              ]}
+            />
+            <Select
+              label="Verification Status"
+              value={companyForm.verificationStatus}
+              onChange={(e) => setCompanyForm({ ...companyForm, verificationStatus: e.target.value })}
+              options={[
+                { value: 'VERIFIED', label: 'Verified' },
+                { value: 'PENDING', label: 'Pending' },
+                { value: 'REJECTED', label: 'Rejected' },
+                { value: 'UNVERIFIED', label: 'Unverified' },
+              ]}
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button
+              variant="outline"
+              onClick={() => {
+                setCompanyModalOpen(false);
+                resetCompanyForm();
+              }}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" loading={saveCompanyMutation.isPending}>
+              {editingCompanyId ? 'Update Company' : 'Save Company'}
+            </Button>
+          </div>
         </form>
+      </Modal>
+
+      <Modal
+        open={companyDupModalOpen}
+        onClose={() => setCompanyDupModalOpen(false)}
+        title="Duplicate Company Review"
+        size="lg"
+      >
+        <div className="space-y-4">
+          {companyDuplicates.length === 0 ? (
+            <p className="text-sm text-slate-500">
+              No duplicate company records detected across domains or normalized names.
+            </p>
+          ) : (
+            companyDuplicates.map((group) => (
+              <div
+                key={`${group.matchType}-${group.matchKey}`}
+                className="rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-2 text-xs"
+              >
+                <p className="font-bold">
+                  Matched by {group.matchType}: <span className="text-indigo-500">{group.matchKey}</span>
+                </p>
+                {group.companies.map((rec, idx) => (
+                  <div key={rec.id} className="flex items-center justify-between gap-2">
+                    <span>
+                      {rec.name} ({rec.domain || 'no domain'}) &bull;{' '}
+                      {(rec.dataClassification || 'admin_added').replace(/_/g, ' ')}
+                    </span>
+                    {idx > 0 && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        loading={mergeCompanyMutation.isPending}
+                        onClick={() =>
+                          mergeCompanyMutation.mutate({
+                            keepId: group.companies[0].id,
+                            mergeId: rec.id,
+                          })
+                        }
+                      >
+                        Merge into First
+                      </Button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            ))
+          )}
+        </div>
       </Modal>
 
       <Modal open={dupModalOpen} onClose={() => setDupModalOpen(false)} title="Duplicate College Review" size="lg">

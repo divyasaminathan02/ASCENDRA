@@ -34,6 +34,17 @@ const envSchema = z.object({
     .optional()
     .transform((val) => val === 'true'),
   MONGODB_VECTOR_INDEX: z.string().default('ascendra_kb_vector_index'),
+
+  // Real Indian College Directory Synchronization (OpenAlex CC0 & HipoLabs MIT - no API keys required)
+  COLLEGE_OPENALEX_MAILTO: z.string().optional().default(''),
+  COLLEGE_SYNC_MAX_PAGES: z.coerce.number().int().positive().default(5),
+
+  // Real Company Directory & Optional Logo.dev Publishable Key
+  LOGO_DEV_PUBLISHABLE_KEY: z.string().optional().default(''),
+  WIKIDATA_USER_AGENT: z
+    .string()
+    .optional()
+    .default('AscendraCompanySync/1.0 (https://github.com/divyasaminathan02/ASCENDRA)'),
 });
 
 const parsed = envSchema.safeParse(process.env);
